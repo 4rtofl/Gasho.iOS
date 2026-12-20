@@ -101,10 +101,27 @@ class SimulatorMetalBug(unittest.TestCase):
     def test_no_reports_are_not(self):
         self.assertEqual(self.known(), [])
 
-    def test_other_processes_are_left_out(self):
+    def test_another_process_aborting_on_the_lost_connection_is_the_bug(self):
+        # Run 50640639849: iconservicesagent also uses the simulator's Metal, and aborts as WebKit's GPU process does.
         report(self.folder, "SimMetalHost-1.ips", DELETE_NULL)
         report(self.folder, "iconservicesagent-1.ips", WEBKIT_XPC, exception="EXC_CRASH")
-        self.assertEqual(self.known(), ["SimMetalHost-1.ips"])
+        self.assertEqual(self.known(), ["SimMetalHost-1.ips", "iconservicesagent-1.ips"])
+
+    def test_another_process_with_a_crash_of_its_own_is_not(self):
+        report(self.folder, "SimMetalHost-1.ips", DELETE_NULL)
+        report(self.folder, "MercuryPosterExtension-1.ips", UNKNOWN, exception="EXC_BAD_ACCESS")
+        self.assertEqual(self.known(), [])
+
+    def test_the_app_crashing_is_not(self):
+        report(self.folder, "SimMetalHost-1.ips", DELETE_NULL)
+        report(self.folder, "GashoCanary-1.ips", [("GashoCanary", "Adapter.userContentController")], exception="EXC_CRASH")
+        self.assertEqual(self.known(), [])
+
+    def test_the_page_aborting_on_the_lost_connection_is_not(self):
+        # The app and the page must not crash, even from the Metal host.
+        report(self.folder, "SimMetalHost-1.ips", DELETE_NULL)
+        report(self.folder, "com.apple.WebKit.WebContent-1.ips", WEBKIT_XPC, exception="EXC_CRASH")
+        self.assertEqual(self.known(), [])
 
 
 def events(folder, *names):
