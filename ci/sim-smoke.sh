@@ -73,7 +73,7 @@ status=0
 if python3 -I "$here/check-events.py" "$events" --wait gpui-frame --timeout "$first_frame_timeout"; then
   python3 -I "$here/check-events.py" "$events" --wait report --timeout "$report_timeout" || status=1
   # Condition 1: a frame drawn at the screen's size, if it comes; then the screenshot.
-  python3 -I "$here/check-events.py" "$events" --wait first-frame --timeout 15 || true
+  python3 -I "$here/check-events.py" "$events" --wait first-frame --timeout 15 --optional || true
   sleep 1
   xcrun simctl io "$udid" screenshot "$out/simulator.png" || status=1
   # Hover, focus rings and scrolling: what calls egpui's clock (ci/patch-egpui.sh) at run time. The page starts 4 s
@@ -88,16 +88,27 @@ fi
 
 # The page's timeline of the canvas, 12 s after the first frame (web/index.js, `sampleTimeline`): only a clue.
 if grep -q '"first-frame"' "$events" 2>/dev/null; then
-  python3 -I "$here/check-events.py" "$events" --wait timeline --timeout 20 || true
+  python3 -I "$here/check-events.py" "$events" --wait timeline --timeout 20 --optional || true
 fi
 cp "$events" "$out/events.jsonl" 2>/dev/null || echo "(no events)" > "$out/events.jsonl"
 kill "$log_pid" 2>/dev/null || true
 xcrun simctl terminate "$udid" "$bundle" 2>/dev/null || true
 
-# The crash reports the run made: WebKit's GPU process's, and the simulator's Metal host's on the Mac's side.
-sleep 5
+# The crash reports the run made: WebKit's GPU process's, and the simulator's Metal host's on the Mac's side. They are
+# written a while after the crash (50 s in run 50630252357): when WebKit's GPU process crashed, wait up to 180 s for
+# the Metal host's report, then a little more for the others.
+reports="$HOME/Library/Logs/DiagnosticReports"
+if grep -q "gpuProcessExited: reason=Crash" "$out/simulator.log"; then
+  for _ in $(seq 180); do
+    if find "$reports" -type f -newer "$out/.started" -name 'SimMetalHost*.ips' 2>/dev/null | grep -q .; then
+      break
+    fi
+    sleep 1
+  done
+  sleep 15
+fi
 mkdir -p "$out/crash-reports"
-find "$HOME/Library/Logs/DiagnosticReports" -type f -newer "$out/.started" \( -name '*.ips' -o -name '*.crash' \) \
+find "$reports" -type f -newer "$out/.started" \( -name '*.ips' -o -name '*.crash' \) \
   -exec cp {} "$out/crash-reports/" \; 2>/dev/null || true
 
 summary="${GITHUB_STEP_SUMMARY:-/dev/stdout}"

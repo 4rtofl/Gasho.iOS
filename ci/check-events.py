@@ -108,7 +108,7 @@ def find(events, name):
     return [event for event in events if event.get("event") == name]
 
 
-def wait(path, name, timeout):
+def wait(path, name, timeout, optional=False):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         found = find(read_events(path), name)
@@ -116,7 +116,9 @@ def wait(path, name, timeout):
             print(f"{name}: {json.dumps(found[0], ensure_ascii=False)}")
             return 0
         time.sleep(1)
-    print(f"::error::The page did not send `{name}` within {timeout:.0f} s", file=sys.stderr)
+    # An optional wait (--optional) only notes it: the check that follows says whether it matters.
+    level = "notice" if optional else "error"
+    print(f"::{level}::The page did not send `{name}` within {timeout:.0f} s", file=sys.stderr)
     return 1
 
 
@@ -401,6 +403,7 @@ def main():
     parser.add_argument("events", type=pathlib.Path, nargs="?")
     parser.add_argument("--wait", choices=["gpui-frame", "first-frame", "report", "exercise", "timeline"])
     parser.add_argument("--timeout", type=float, default=120)
+    parser.add_argument("--optional", action="store_true")
     parser.add_argument("--screenshot", type=pathlib.Path, action="append", default=[])
     parser.add_argument("--log", type=pathlib.Path)
     parser.add_argument("--crash-reports", type=pathlib.Path)
@@ -410,7 +413,7 @@ def main():
     if args.crash_reports:
         return crash_reports(args.crash_reports)
     if args.wait:
-        return wait(args.events, args.wait, args.timeout)
+        return wait(args.events, args.wait, args.timeout, args.optional)
     return check(args.events, args.screenshot, args.log, args.crash_folder)
 
 
