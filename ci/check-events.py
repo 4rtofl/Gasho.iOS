@@ -9,7 +9,8 @@ sent it, and what it did with it. This reads that file and checks the completion
 
 - 1: the page told the shell it drew its first frame (`first-frame`). sim-smoke.sh waits for it before the screenshot.
   The frame counts only when it was drawn at the screen's size: the canvas's backing is its CSS size times the device
-  pixel ratio (`first-frame.canvas`), not the 1x1 GPUI starts with, and the context is not lost.
+  pixel ratio (`first-frame.canvas`), not the 1x1 GPUI starts with, the context is not lost, and more than
+  MIN_CANVAS_DRAWN of the canvas, read back right after the frame, differs from its ground (not the ground alone).
 - 2: the page drew the tree of parts the plugin's component returned, and said how many it drew (`report.plugin`): as
   many as the component returned, and as many as plugin/src/lib.rs builds (EXPECTED_PLUGIN_PARTS).
 - 3: the page wrote a value with the Keychain adapter; the shell wrote it to the Keychain (`keychain-set`), read it
@@ -64,6 +65,8 @@ def read_events(path):
 # canvas, as when WebKit's GPU process crashed, has none (run 50627058638: 0); the prototype's screen, with its text,
 # icons and borders, has far more than this.
 MIN_DRAWN = 0.01
+# The same, for the canvas the page reads back itself (`first-frame.canvas.drawn`): GPUI's screen without the status bar.
+MIN_CANVAS_DRAWN = 0.005
 
 
 def screenshot_drawn(path):
@@ -149,6 +152,9 @@ def check(path, screenshots, log):
             failures.append(f"1: the first frame was drawn at {backing}, not the screen's {expected} (CSS {css} x {ratio})")
         if canvas.get("contextLost"):
             failures.append("1: the context was lost when the first frame came")
+        drawn = (canvas.get("drawn") or {}).get("share") or 0
+        if drawn < MIN_CANVAS_DRAWN:
+            failures.append(f"1: only {drawn:.2%} of the canvas differs from its ground at the first frame")
         lines.append(
             f"- 1. 最初の絵の知らせ：あり（アプリの起動から {frame.get('sinceLaunchMs')} ms、"
             f"ページの読み込みから {frame.get('sinceNavigationMs')} ms、canvas {backing[0]}×{backing[1]}"
