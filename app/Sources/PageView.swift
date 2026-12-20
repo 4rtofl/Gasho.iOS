@@ -31,9 +31,11 @@ final class Page: NSObject, WKNavigationDelegate {
         configuration.setURLSchemeHandler(SchemeHandler(), forURLScheme: "gasho")
         let content = configuration.userContentController
         // What the page is given before its scripts run: when the app's process started, for the time to the first
-        // frame, and the app's memory (filled in by the timer).
+        // frame, the app's memory (filled in by the timer), and whether to touch its own screen once it has reported
+        // (CI launches the app with -GashoExercise: ci/sim-smoke.sh).
+        let exercise = ProcessInfo.processInfo.arguments.contains("-GashoExercise")
         content.addUserScript(WKUserScript(
-            source: "globalThis.gashoShell = { launchedAtMs: \(Launch.processStartMs), memory: \"\" };",
+            source: "globalThis.gashoShell = { launchedAtMs: \(Launch.processStartMs), memory: \"\", exercise: \(exercise) };",
             injectionTime: .atDocumentStart,
             forMainFrameOnly: true,
             in: .page

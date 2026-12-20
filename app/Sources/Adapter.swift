@@ -12,7 +12,8 @@ import WebKit
 /// - `notify`: posts a local notification, asking for permission the first time.
 /// - `keychain`: `set` writes a value to the Keychain, `get` reads it back.
 /// - `firstFrame`: the page drew its first frame.
-/// - `report`: the values the page shows (for CI to check: ci/check-events.py).
+/// - `report`: the values the page shows (for CI to check: ci/check-events.py), what it touched on its own screen
+///   (`exercise`, under CI), or why it stopped (`pageError`).
 ///
 /// Every message and what came of it goes to the event log (EventLog), which CI reads on the simulator.
 @MainActor
@@ -37,7 +38,8 @@ final class Adapter: NSObject, WKScriptMessageHandlerWithReply {
             return (nil, nil)
         case "report":
             let values = body["values"] as? [String: Any] ?? [:]
-            EventLog.shared.write(values["pageError"] != nil ? "page-error" : "report", values)
+            let name = values["pageError"] != nil ? "page-error" : values["exercise"] != nil ? "exercise" : "report"
+            EventLog.shared.write(name, values)
             return (nil, nil)
         default:
             EventLog.shared.write("refused", ["type": type])

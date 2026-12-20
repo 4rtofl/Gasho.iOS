@@ -10,3 +10,5 @@ xcuserdata/
 /app/web/
 /app/build/
 /app/Info.plist
+# Made by ci/patch-egpui.sh: egpui with GPUI's clock.
+/vendor/

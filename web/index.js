@@ -106,9 +106,79 @@ globalThis.gashoPoc = {
   },
 
   notify: (title, body) => post({ type: "notify", title, body }),
-  report: (json) => post({ type: "report", values: JSON.parse(json) }).catch(() => {}),
+  report(json) {
+    post({ type: "report", values: JSON.parse(json) }).catch(() => {});
+    if (globalThis.gashoShell?.exercise) {
+      // After CI's first screenshot (ci/sim-smoke.sh).
+      setTimeout(() => exercise().catch(showError), 4000);
+    }
+  },
   shellMemory: () => globalThis.gashoShell?.memory ?? "",
 };
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// Under CI (the shell's `exercise`), touches the screen with synthetic events, as a finger and a hardware keyboard
+// would: the pointer over the whole screen (hover), Tab through the focusable parts (focus rings), and the wheel down
+// and back up (scrolling). These run the parts of egpui that read the clock. A panic in the module comes back as an
+// error (showError), which the shell logs as `page-error`.
+async function exercise() {
+  const started = performance.now();
+  const canvas = document.querySelector("canvas");
+  const keys = document.querySelector("textarea");
+  if (!canvas || !keys) {
+    throw new Error("触る相手（canvas と textarea）がありません");
+  }
+  const rect = canvas.getBoundingClientRect();
+  const steps = [];
+
+  for (let row = 0; row <= 24; row += 1) {
+    for (const across of [0.25, 0.5, 0.75]) {
+      canvas.dispatchEvent(
+        new PointerEvent("pointermove", {
+          clientX: rect.left + rect.width * across,
+          clientY: rect.top + (rect.height * row) / 24,
+          pointerId: 1,
+          pointerType: "mouse",
+          isPrimary: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    }
+    await sleep(40);
+  }
+  steps.push("hover");
+
+  for (let press = 0; press < 8; press += 1) {
+    for (const type of ["keydown", "keyup"]) {
+      keys.dispatchEvent(
+        new KeyboardEvent(type, { key: "Tab", code: "Tab", keyCode: 9, bubbles: true, cancelable: true }),
+      );
+    }
+    await sleep(200);
+  }
+  steps.push("focus");
+
+  for (const deltaY of [600, 600, -600, -600]) {
+    canvas.dispatchEvent(
+      new WheelEvent("wheel", {
+        clientX: rect.left + rect.width / 2,
+        clientY: rect.top + rect.height / 2,
+        deltaY,
+        deltaMode: 0,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    await sleep(400);
+  }
+  steps.push("scroll");
+
+  // Frames keep running the focus rings' and the hover's animations for a while.
+  await sleep(1500);
+  await post({ type: "report", values: { exercise: { steps, ms: Math.round(performance.now() - started) } } });
+}
 
 try {
   const wasm = fetch("./gasho-ios-web_bg.wasm");

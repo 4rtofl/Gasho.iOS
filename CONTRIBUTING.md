@@ -56,8 +56,8 @@ gh run view <run の ID> -R 4rtofl/Gasho.iOS --log-failed
 | job | どこで | すること |
 | --- | --- | --- |
 | `fmt` | Linux | `reuse lint` と `cargo fmt --all --check` |
-| `web` | Linux | `ci/build-web.sh`：プラグインの component（`plugin/`）を wasm32-unknown-unknown に組み、`jco new` で component にし、`jco transpile` で JavaScript に直す。日本語の字体を取る（下の「[字体](#字体)」）。GPUI の画面（`web/`）を Trunk で組む。できたページ（`web/dist`）を Artifact `web-dist` に残す |
-| `ios` | macOS（Xcode 26） | `web-dist` を `app/web` に置き、XcodeGen（`app/project.yml`）で作ったプロジェクトをシミュレーター向けに組む。`ci/sim-smoke.sh` で起動し、ページが最初の絵を描いた知らせを待ってから画面を撮る。部品の数と Keychain の往復を `ci/check-events.py` で確かめ、job の要約に書く。画像（`simulator.png`）・殻の知らせ（`events.jsonl`）・ログを Artifact `ios-simulator` に残す |
+| `web` | Linux | `ci/build-web.sh`：egpui の時計を直した写しを作る（下の「[egpui の時計](#egpui-の時計)」）。プラグインの component（`plugin/`）を wasm32-unknown-unknown に組み、`jco new` で component にし、`jco transpile` で JavaScript に直す。日本語の字体を取る（下の「[字体](#字体)」）。GPUI の画面（`web/`）を Trunk で組む。できたページ（`web/dist`）を Artifact `web-dist` に残す |
+| `ios` | macOS（Xcode 26） | `web-dist` を `app/web` に置き、XcodeGen（`app/project.yml`）で作ったプロジェクトをシミュレーター向けに組む。`ci/sim-smoke.sh` で起動し、ページが最初の絵を描いた知らせを待ってから画面を撮る。部品の数と Keychain の往復を `ci/check-events.py` で確かめる。続けて、ページが合成の事件で自分を触り（`-GashoExercise`。hover・Tab での focus の輪・スクロール）、そのあいだに壊れない（wasm の panic などが出ない）ことを確かめ、もう 1 枚撮る。結果を job の要約に書く。画像（`simulator.png`・`simulator-exercised.png`）・殻の知らせ（`events.jsonl`）・ログを Artifact `ios-simulator` に残す |
 | `testflight` | macOS（Xcode 26） | main への push と `workflow_dispatch` のときだけ。下の「[TestFlight](#testflight)」の secret がすべてあるときだけ、署名して TestFlight に上げる。無ければ、上げなかったことを job の要約に書いて通る |
 
 殻（`app/Sources`）は、ページから 4 種の知らせ（`notify`・`keychain`・`firstFrame`・`report`）だけを受け、受けた知らせと結果を、アプリの `Documents/events.jsonl` に 1 行 1 つの JSON で書きます。CI はシミュレーターでこのファイルを読みます。
@@ -67,6 +67,19 @@ gh run view <run の ID> -R 4rtofl/Gasho.iOS --log-failed
 ```sh
 gh run download <run の ID> -R 4rtofl/Gasho.iOS -n ios-simulator
 ```
+
+### egpui の時計
+
+egpui 0.3.5 は `std::time::Instant` を持ち、GPUI の時計（`cx.background_executor().now()`。Web では `web_time::Instant`）と比べるので、wasm32 では組めません。組めても、`std::time::Instant::now()` は wasm では動いたときに panic します。egpui が GPUI の時計にそろえるまでの仮の手として、次のようにしています。
+
+- `ci/patch-egpui.sh` が、crates.io から egpui 0.3.5 の crate を取り（SHA-256 を固定。Cargo.lock の checksum と同じ）、`ci/patch-egpui.py` で `std::time::Instant` だけを `web_time::Instant` に置き換えて、`vendor/egpui`（git に入れない）に置く。`std::time::Instant` が残ると落ちる。`Duration` などはそのまま
+- 足す web-time の版は、gpui_scheduler 0.3.0 と同じ 1.1.0。Cargo.lock の web-time が 1 つの版でないと、台本が落ちる（型がまた合わなくなるため）
+- `Cargo.toml` の `[patch.crates-io]` が `vendor/egpui` を指し、Cargo.lock もその形で記している。CI は `--locked` で組む。cargo で組む前に `ci/patch-egpui.sh` を流す（`cargo fmt` は要らない）
+
+egpui が GPUI の時計にそろえた版を出したら、次の手順で外します。
+
+1. `Cargo.toml` の `[patch.crates-io]` と `exclude = ["vendor"]`、`ci/patch-egpui.sh`・`ci/patch-egpui.py`、`ci/build-web.sh` の呼び出し、`.gitignore` の `/vendor/`、この節を消す
+2. `web/Cargo.toml` の egpui をその版に上げ、`cargo update -p egpui` で Cargo.lock を直す
 
 ### 字体
 

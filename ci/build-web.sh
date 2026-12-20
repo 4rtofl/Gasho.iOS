@@ -14,8 +14,12 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
 jco="${JCO:-npx --yes @bytecodealliance/jco@1.44.0}"
 
+# egpui with GPUI's clock, which Cargo.toml's [patch.crates-io] names (ci/patch-egpui.sh). Cargo.lock already records
+# it, so the builds below stay --locked.
+"$root/ci/patch-egpui.sh"
+
 # The plugin: no WASI, so `jco new` gets a module whose only imports are the world's (plugin/wit/plugin.wit).
-cargo build -p gasho-ios-plugin --target wasm32-unknown-unknown --release
+cargo build --locked -p gasho-ios-plugin --target wasm32-unknown-unknown --release
 core=target/wasm32-unknown-unknown/release/gasho_ios_plugin.wasm
 mkdir -p target/plugin
 $jco new "$core" -o target/plugin/plugin.wasm
@@ -27,5 +31,5 @@ $jco transpile target/plugin/plugin.wasm --name plugin --instantiation async --n
 "$root/ci/fetch-font.sh" web/fonts
 
 cd web
-trunk build --release
+trunk build --release --locked
 ls -l dist dist/plugin dist/fonts
