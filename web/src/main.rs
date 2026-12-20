@@ -16,6 +16,8 @@
 //! shell accepts: a notification, the Keychain, the first frame, and the values shown here.
 
 use std::borrow::Cow;
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::time::Duration;
 
 use egpui::{ActiveTheme, Button, ButtonVariant, Icon, IconName, TextInput};
@@ -140,15 +142,134 @@ struct Keychain {
 
 #[derive(Clone, Debug, Default, Serialize)]
 struct PluginReport {
+    /// How many parts the component returned.
     returned: Option<usize>,
-    drawn: Option<usize>,
+    /// How many of them the screen's model holds (the tree before it goes to GPUI).
+    modeled: Option<usize>,
     error: Option<String>,
 }
 
-/// What the page tells the shell once it has everything to show (ci/check-events.py reads it).
+/// The screen's model of the plugin's parts: the tree the component returned, before it goes to GPUI. Parts of a kind
+/// the page does not know are left out.
+#[derive(Clone, Debug)]
+enum PluginNode {
+    Heading(String),
+    Text(String),
+    Row(Vec<PluginNode>),
+    Chip(String),
+}
+
+fn plugin_model(parts: &[PluginPart]) -> Vec<PluginNode> {
+    fn node(part: &PluginPart, parts: &[PluginPart]) -> Option<PluginNode> {
+        Some(match part.kind.as_str() {
+            "heading" => PluginNode::Heading(part.text.clone()),
+            "text" => PluginNode::Text(part.text.clone()),
+            "row" => PluginNode::Row(
+                parts
+                    .iter()
+                    .filter(|child| child.parent == Some(part.id))
+                    .filter_map(|child| node(child, parts))
+                    .collect(),
+            ),
+            "chip" => PluginNode::Chip(part.text.clone()),
+            _ => return None,
+        })
+    }
+    parts
+        .iter()
+        .filter(|part| part.parent.is_none())
+        .filter_map(|part| node(part, parts))
+        .collect()
+}
+
+fn model_count(nodes: &[PluginNode]) -> usize {
+    nodes
+        .iter()
+        .map(|node| {
+            1 + match node {
+                PluginNode::Row(children) => model_count(children),
+                _ => 0,
+            }
+        })
+        .sum()
+}
+
+/// What the page does as it loads, before GPUI starts: the plugin's parts into the screen's model, and the Keychain
+/// round trip; then the early report (4rtofl/Gasho.iOS#2, conditions 2 and 3). It waits for nothing drawn: on GitHub's
+/// runners the simulator's Metal host crashes on WebGL's draws, at a different moment each run (ci/check-events.py).
+struct Early {
+    returned: Option<usize>,
+    model: Result<Vec<PluginNode>, String>,
+    keychain: RefCell<Keychain>,
+}
+
+/// The early report (ci/check-events.py reads it).
+#[derive(Serialize)]
+struct EarlyReport<'a> {
+    early: bool,
+    plugin: PluginReport,
+    keychain: &'a Keychain,
+}
+
+impl Early {
+    fn start() -> Rc<Self> {
+        let parts = bridge::plugin_parts()
+            .map_err(|error| format!("{error:?}"))
+            .and_then(|json| serde_json::from_str::<Vec<PluginPart>>(&json).map_err(|error| error.to_string()));
+        if let Err(error) = &parts {
+            log::error!("gasho-poc: the plugin failed: {error}");
+        }
+        let early = Rc::new(Self {
+            returned: parts.as_ref().ok().map(Vec::len),
+            model: parts.map(|parts| plugin_model(&parts)),
+            keychain: RefCell::default(),
+        });
+
+        let value = format!("gasho-canary-{}", js_sys::Date::now() as u64);
+        early.keychain.borrow_mut().wrote = Some(value.clone());
+        let promise = bridge::keychain_round_trip(&value);
+        let this = early.clone();
+        wasm_bindgen_futures::spawn_local(async move {
+            let result = JsFuture::from(promise).await;
+            match result {
+                Ok(read) => this.keychain.borrow_mut().read = read.as_string(),
+                Err(error) => this.keychain.borrow_mut().error = Some(js_error(&error)),
+            }
+            let keychain = this.keychain.borrow();
+            let report = EarlyReport {
+                early: true,
+                plugin: this.plugin_report(),
+                keychain: &keychain,
+            };
+            match serde_json::to_string(&report) {
+                Ok(json) => bridge::report(&json),
+                Err(error) => log::error!("gasho-poc: the report did not serialize: {error}"),
+            }
+        });
+        early
+    }
+
+    fn plugin_report(&self) -> PluginReport {
+        match &self.model {
+            Ok(model) => PluginReport {
+                returned: self.returned,
+                modeled: Some(model_count(model)),
+                error: None,
+            },
+            Err(error) => PluginReport {
+                returned: None,
+                modeled: None,
+                error: Some(error.clone()),
+            },
+        }
+    }
+}
+
+/// What the page tells the shell after GPUI's first frame (`shown`): the values the screen shows.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Report<'a> {
+    shown: bool,
     #[serde(flatten)]
     environment: &'a Environment,
     first_frame: &'a Option<FirstFrame>,
@@ -171,17 +292,20 @@ struct Poc {
     /// GPUI ran its first frame (`on_next_frame`).
     gpui_frame: bool,
     rendered: bool,
-    plugin: Result<Vec<PluginPart>, String>,
-    plugin_drawn: Option<usize>,
-    keychain: Keychain,
+    early: Rc<Early>,
     notification: Option<SharedString>,
     wasm_memory_bytes: f64,
     shell_memory: SharedString,
-    reported: bool,
 }
 
 impl Poc {
-    fn new(font_load_ms: f64, font_error: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(
+        early: Rc<Early>,
+        font_load_ms: f64,
+        font_error: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         bridge::mark("window-opened");
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
@@ -203,13 +327,6 @@ impl Poc {
         })
         .detach();
 
-        let plugin = bridge::plugin_parts()
-            .map_err(|error| format!("{error:?}"))
-            .and_then(|json| serde_json::from_str::<Vec<PluginPart>>(&json).map_err(|error| error.to_string()));
-        if let Err(error) = &plugin {
-            log::error!("gasho-poc: the plugin failed: {error}");
-        }
-
         Self {
             focus,
             input,
@@ -221,13 +338,10 @@ impl Poc {
             asked_first_frame: false,
             gpui_frame: false,
             rendered: false,
-            plugin,
-            plugin_drawn: None,
-            keychain: Keychain::default(),
+            early,
             notification: None,
             wasm_memory_bytes: wasm_memory_bytes(),
             shell_memory: SharedString::default(),
-            reported: false,
         }
     }
 
@@ -255,53 +369,24 @@ impl Poc {
         })
         .detach();
 
-        let value = format!("gasho-canary-{}", js_sys::Date::now() as u64);
-        self.keychain.wrote = Some(value.clone());
-        let promise = bridge::keychain_round_trip(&value);
-        cx.spawn(async move |this, cx| {
-            let result = JsFuture::from(promise).await;
-            this.update(cx, |this, cx| {
-                match result {
-                    Ok(read) => this.keychain.read = read.as_string(),
-                    Err(error) => this.keychain.error = Some(js_error(&error)),
-                }
-                this.report_once();
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
+        self.report_shown();
         // Keeps frames coming while the page waits for one at the screen's size.
         cx.notify();
     }
 
-    /// Tells the shell the shown values once GPUI's first frame, the plugin's parts (in GPUI's element tree) and the
-    /// Keychain are all in. It does not wait for the frame at the screen's size, which the page tells apart
-    /// (`firstFrame`): on GitHub's runners the simulator cannot draw it (ci/check-events.py).
-    fn report_once(&mut self) {
-        if self.reported || !self.gpui_frame || self.plugin_drawn.is_none() {
-            return;
-        }
-        if self.keychain.read.is_none() && self.keychain.error.is_none() {
-            return;
-        }
-        self.reported = true;
-        let (returned, error) = match &self.plugin {
-            Ok(parts) => (Some(parts.len()), None),
-            Err(error) => (None, Some(error.clone())),
-        };
+    /// Tells the shell the values the screen shows, after GPUI's first frame (`shown`). CI checks the early report
+    /// (Early), not this one.
+    fn report_shown(&self) {
+        let keychain = self.early.keychain.borrow();
         let report = Report {
+            shown: true,
             environment: &self.environment,
             first_frame: &self.first_frame,
             wasm_memory_bytes: self.wasm_memory_bytes,
             font_load_ms: self.font_load_ms,
             font_error: &self.font_error,
-            plugin: PluginReport {
-                returned,
-                drawn: self.plugin_drawn,
-                error,
-            },
-            keychain: &self.keychain,
+            plugin: self.early.plugin_report(),
+            keychain: &keychain,
         };
         match serde_json::to_string(&report) {
             Ok(json) => bridge::report(&json),
@@ -337,44 +422,32 @@ impl Poc {
         cx.notify();
     }
 
-    /// The plugin's parts as elements, with how many were drawn (parts of a kind the page does not know are not).
-    fn plugin_elements(&self, cx: &App) -> (Vec<gpui::AnyElement>, usize) {
-        let Ok(parts) = &self.plugin else {
-            return (Vec::new(), 0);
+    /// The plugin's parts as elements, from the screen's model.
+    fn plugin_elements(&self, cx: &App) -> Vec<gpui::AnyElement> {
+        let Ok(model) = &self.early.model else {
+            return Vec::new();
         };
-        let mut drawn = 0;
-        let elements = parts
-            .iter()
-            .filter(|part| part.parent.is_none())
-            .filter_map(|part| plugin_part(part, parts, &mut drawn, cx))
-            .collect();
-        (elements, drawn)
+        model.iter().map(|node| plugin_element(node, cx)).collect()
     }
 }
 
-fn plugin_part(part: &PluginPart, parts: &[PluginPart], drawn: &mut usize, cx: &App) -> Option<gpui::AnyElement> {
+fn plugin_element(node: &PluginNode, cx: &App) -> gpui::AnyElement {
     let theme = cx.theme();
-    let element = match part.kind.as_str() {
-        "heading" => div()
+    match node {
+        PluginNode::Heading(text) => div()
             .text_size(px(17.))
             .font_weight(FontWeight::SEMIBOLD)
-            .child(part.text.clone())
+            .child(text.clone())
             .into_any_element(),
-        "text" => div().child(part.text.clone()).into_any_element(),
-        "row" => {
-            let mut children = Vec::new();
-            for child in parts.iter().filter(|child| child.parent == Some(part.id)) {
-                children.extend(plugin_part(child, parts, drawn, cx));
-            }
-            div()
-                .flex()
-                .flex_row()
-                .flex_wrap()
-                .gap_2()
-                .children(children)
-                .into_any_element()
-        }
-        "chip" => div()
+        PluginNode::Text(text) => div().child(text.clone()).into_any_element(),
+        PluginNode::Row(children) => div()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .gap_2()
+            .children(children.iter().map(|child| plugin_element(child, cx)))
+            .into_any_element(),
+        PluginNode::Chip(text) => div()
             .px_2()
             .py_0p5()
             .rounded_md()
@@ -382,12 +455,9 @@ fn plugin_part(part: &PluginPart, parts: &[PluginPart], drawn: &mut usize, cx: &
             .border_color(theme.border)
             .bg(theme.surface)
             .text_size(px(13.))
-            .child(part.text.clone())
+            .child(text.clone())
             .into_any_element(),
-        _ => return None,
-    };
-    *drawn += 1;
-    Some(element)
+    }
 }
 
 fn section(title: &'static str, cx: &App) -> gpui::Div {
@@ -429,11 +499,7 @@ impl Render for Poc {
         let theme = cx.theme().clone();
         let insets = window.insets().effective();
 
-        let (plugin_elements, drawn) = self.plugin_elements(cx);
-        if self.plugin_drawn != Some(drawn) {
-            self.plugin_drawn = Some(drawn);
-            self.report_once();
-        }
+        let plugin_elements = self.plugin_elements(cx);
 
         let japanese = JAPANESE
             .iter()
@@ -550,13 +616,17 @@ impl Render for Poc {
                 div()
                     .text_size(px(13.))
                     .text_color(theme.text_secondary)
-                    .child(match &self.plugin {
-                        Ok(parts) => format!("component が返した部品 {}・描いた部品 {drawn}", parts.len()),
+                    .child(match &self.early.model {
+                        Ok(model) => format!(
+                            "component が返した部品 {}・画面のモデルに組んだ部品 {}",
+                            self.early.returned.unwrap_or_default(),
+                            model_count(model)
+                        ),
                         Err(error) => format!("プラグインが動かない：{error}"),
                     }),
             );
 
-        let keychain = &self.keychain;
+        let keychain = self.early.keychain.borrow().clone();
         let adapters = section("アダプター", cx)
             .child(value_row(
                 "Keychain",
@@ -653,6 +723,9 @@ fn js_error(error: &JsValue) -> String {
 
 fn main() {
     bridge::mark("main");
+    // Before GPUI starts, and whatever becomes of it: the plugin's parts into the screen's model, the Keychain round
+    // trip and the early report.
+    let early = Early::start();
     gpui_platform::web_init();
     gpui_platform::single_threaded_web()
         .with_assets(egpui::Assets)
@@ -684,7 +757,7 @@ fn main() {
                     }
                     bridge::mark("font-added");
                     cx.open_window(WindowOptions::default(), move |window, cx| {
-                        cx.new(|cx| Poc::new(font_load_ms, font_error, window, cx))
+                        cx.new(|cx| Poc::new(early, font_load_ms, font_error, window, cx))
                     })
                     .detach_and_log_err(cx);
                     cx.activate(true);

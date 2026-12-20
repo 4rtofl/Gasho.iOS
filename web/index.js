@@ -19,6 +19,19 @@ const handler = globalThis.webkit?.messageHandlers?.gasho;
 const marks = { script: Math.round(performance.now()) };
 const mark = (name) => {
   marks[name] ??= Math.round(performance.now());
+  if (name === "main") {
+    // The wasm module started (main.rs, `main`): the first thing CI waits for (ci/sim-smoke.sh).
+    const launchedAt = globalThis.gashoShell?.launchedAtMs;
+    post({
+      type: "report",
+      values: {
+        main: {
+          sinceLaunchMs: typeof launchedAt === "number" ? Math.round(Date.now() - launchedAt) : null,
+          sinceNavigationMs: marks.main,
+        },
+      },
+    }).catch(() => {});
+  }
 };
 
 // The console's warnings and errors (GPUI's logger writes there, for one why WebGPU was not used), the last 40.
@@ -318,6 +331,10 @@ globalThis.gashoPoc = {
   firstFrame() {
     const launchedAt = globalThis.gashoShell?.launchedAtMs;
     mark("gpui-first-frame");
+    if (globalThis.gashoShell?.exercise) {
+      // After CI's first screenshot (ci/sim-smoke.sh).
+      setTimeout(() => exercise().catch(showError), 4000);
+    }
     // GPUI opened its window and asked for its first frame: what CI waits for before its screenshot.
     post({
       type: "report",
@@ -379,10 +396,6 @@ globalThis.gashoPoc = {
   notify: (title, body) => post({ type: "notify", title, body }),
   report(json) {
     post({ type: "report", values: { ...JSON.parse(json), marks, console: [...consoleLines] } }).catch(() => {});
-    if (globalThis.gashoShell?.exercise) {
-      // After CI's first screenshot (ci/sim-smoke.sh).
-      setTimeout(() => exercise().catch(showError), 4000);
-    }
   },
   shellMemory: () => globalThis.gashoShell?.memory ?? "",
 };
