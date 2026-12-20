@@ -218,6 +218,16 @@ def check(path, screenshots, log):
         failures.append("exercise: the page never said it hovered, moved the focus and scrolled")
         lines.append("- 触る：**知らせが無い**")
 
+    loaded = find(events, "page-loaded")
+    diagnostics = [event.get("diagnostics") or {} for event in find(events, "diagnostics")]
+    if loaded or diagnostics:
+        lines += ["", "<details><summary>手がかり（diagnostics）</summary>", "", "```json"]
+        if loaded:
+            lines.append(json.dumps({"page-loaded": loaded[-1]}, ensure_ascii=False))
+        for item in diagnostics:
+            lines.append(json.dumps(item, ensure_ascii=False))
+        lines += ["```", "", "</details>"]
+
     for name in ("navigation-failed", "web-process-terminated", "page-error"):
         for event in find(events, name):
             failures.append(f"{name}: {json.dumps(event, ensure_ascii=False)}")

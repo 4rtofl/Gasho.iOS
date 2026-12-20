@@ -8,10 +8,150 @@
 //
 // The page talks to the shell (app/Sources/Adapter.swift) through one message handler, `gasho`, and sends only four
 // kinds of message: `notify`, `keychain`, `firstFrame` and `report`. The shell gives the page `globalThis.gashoShell`
-// (its launch time, and its memory once a second).
+// (its launch time, and its memory once a second). Besides the values it shows, `report` carries what helps find why a
+// screen stays blank or slow (`diagnostics`): the time each step of the start took, the canvas, what WebGPU gave,
+// pixels read back right after GPUI drew, and the console's warnings and errors.
 
 const status = document.getElementById("status");
 const handler = globalThis.webkit?.messageHandlers?.gasho;
+
+// Milliseconds since the page started loading, at each step of the start (here and in main.rs: `gashoPoc.mark`).
+const marks = { script: Math.round(performance.now()) };
+const mark = (name) => {
+  marks[name] ??= Math.round(performance.now());
+};
+
+// The console's warnings and errors (GPUI's logger writes there, for one why WebGPU was not used), the last 40.
+const consoleLines = [];
+for (const level of ["warn", "error"]) {
+  const original = console[level].bind(console);
+  console[level] = (...args) => {
+    const line = args.map((arg) => (arg instanceof Error ? `${arg.name}: ${arg.message}` : `${arg}`)).join(" ");
+    consoleLines.push(`${level}: ${line}`.slice(0, 600));
+    consoleLines.splice(0, Math.max(0, consoleLines.length - 40));
+    original(...args);
+  };
+}
+
+// What WebGPU gives this page, asked once alongside GPUI's own start.
+const webgpuProbe = (async () => {
+  if (!navigator.gpu) {
+    return { navigatorGpu: false };
+  }
+  try {
+    const adapter = await navigator.gpu.requestAdapter();
+    if (!adapter) {
+      return { navigatorGpu: true, adapter: null };
+    }
+    const info = adapter.info ?? {};
+    return {
+      navigatorGpu: true,
+      adapter: {
+        vendor: info.vendor,
+        architecture: info.architecture,
+        device: info.device,
+        description: info.description,
+        isFallbackAdapter: adapter.isFallbackAdapter ?? info.isFallbackAdapter,
+        maxTextureDimension2D: adapter.limits?.maxTextureDimension2D,
+        features: [...(adapter.features ?? [])].length,
+      },
+    };
+  } catch (error) {
+    return { navigatorGpu: true, error: `${error?.message ?? error}` };
+  }
+})();
+let webgpu = null;
+webgpuProbe.then((result) => {
+  webgpu = result;
+  mark("webgpu-probed");
+});
+
+// Callbacks to run right after the next animation frame GPUI draws in, before the browser shows (and clears) it.
+let afterFrame = [];
+const requestAnimationFrame = globalThis.requestAnimationFrame.bind(globalThis);
+globalThis.requestAnimationFrame = (callback) =>
+  requestAnimationFrame((time) => {
+    callback(time);
+    const callbacks = afterFrame;
+    afterFrame = [];
+    for (const run of callbacks) {
+      try {
+        run();
+      } catch (error) {
+        consoleLines.push(`error: afterFrame: ${error?.message ?? error}`);
+      }
+    }
+  });
+
+function canvasState() {
+  const canvas = document.querySelector("canvas");
+  if (!canvas) {
+    return { canvas: null };
+  }
+  const rect = canvas.getBoundingClientRect();
+  const state = {
+    css: [Math.round(rect.width), Math.round(rect.height)],
+    backing: [canvas.width, canvas.height],
+    devicePixelRatio: globalThis.devicePixelRatio,
+    viewport: [globalThis.innerWidth, globalThis.innerHeight],
+  };
+  const gl = canvas.getContext("webgl2");
+  if (gl) {
+    // The default framebuffer, which GPUI's frame was just drawn into: a few pixels read back.
+    const error = gl.getError();
+    const bound = gl.getParameter(gl.READ_FRAMEBUFFER_BINDING);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
+    const pixel = new Uint8Array(4);
+    const samples = [
+      [0.5, 0.5],
+      [0.1, 0.9],
+      [0.5, 0.85],
+      [0.3, 0.7],
+      [0.9, 0.1],
+    ].map(([across, up]) => {
+      const x = Math.floor(gl.drawingBufferWidth * across);
+      const y = Math.floor(gl.drawingBufferHeight * up);
+      gl.readPixels(x, y, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+      return { x, y, rgba: [...pixel] };
+    });
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, bound);
+    Object.assign(state, {
+      glErrorAfterDraw: error,
+      glErrorAfterRead: gl.getError(),
+      contextLost: gl.isContextLost(),
+      drawingBuffer: [gl.drawingBufferWidth, gl.drawingBufferHeight],
+      attributes: gl.getContextAttributes(),
+      renderer: gl.getParameter(gl.RENDERER),
+      samples,
+    });
+  }
+  return state;
+}
+
+function diagnostics(when) {
+  return {
+    when,
+    marks,
+    webgpu,
+    canvas: canvasState(),
+    console: [...consoleLines],
+  };
+}
+
+// Why GPUI did not draw with WebGPU, from its warning (gpui_platform_web, initialize_graphics).
+function webgpuError() {
+  const line = consoleLines.find((entry) => entry.includes("WebGPU initialization failed"));
+  if (line) {
+    return line.replace(/^warn: /, "");
+  }
+  if (webgpu && !webgpu.navigatorGpu) {
+    return "navigator.gpu がない";
+  }
+  if (webgpu && webgpu.adapter === null) {
+    return "requestAdapter() が null を返した";
+  }
+  return webgpu?.error ?? null;
+}
 
 function post(message) {
   if (!handler) {
@@ -22,13 +162,13 @@ function post(message) {
 
 function showError(error) {
   const message = `${error?.message ?? error}`;
-  console.error(error);
+  console.error(message);
   if (status) {
     status.hidden = false;
     status.textContent = `動きませんでした：${message}`;
     status.setAttribute("role", "alert");
   }
-  post({ type: "report", values: { pageError: message } }).catch(() => {});
+  post({ type: "report", values: { pageError: message, diagnostics: diagnostics("error") } }).catch(() => {});
 }
 
 addEventListener("error", (event) => showError(event.error ?? event.message));
@@ -39,7 +179,9 @@ const font = fetch("./fonts/NotoSansJP-Regular.otf").then(async (response) => {
   if (!response.ok) {
     throw new Error(`字体が読めません：HTTP ${response.status}`);
   }
-  return new Uint8Array(await response.arrayBuffer());
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  mark("font-fetched");
+  return bytes;
 });
 // Not left unhandled before main.rs awaits it.
 font.catch(() => {});
@@ -63,6 +205,7 @@ async function loadPlugin() {
 
 globalThis.gashoPoc = {
   now: () => performance.now(),
+  mark,
   fontData: () => font,
 
   environment() {
@@ -78,18 +221,29 @@ globalThis.gashoPoc = {
       backend,
       secureContext: globalThis.isSecureContext === true,
       webgpu: "gpu" in navigator,
+      webgpuAdapter: webgpu?.adapter
+        ? [webgpu.adapter.vendor, webgpu.adapter.architecture, webgpu.adapter.description].filter(Boolean).join(" ") ||
+          "あり（名前なし）"
+        : null,
+      webgpuError: backend === "WebGPU" ? null : webgpuError(),
       crossOriginIsolated: globalThis.crossOriginIsolated === true,
     });
   },
 
   firstFrame() {
     status?.remove();
+    mark("first-frame");
     const launchedAt = globalThis.gashoShell?.launchedAtMs;
     const times = {
       sinceLaunchMs: typeof launchedAt === "number" ? Math.round(Date.now() - launchedAt) : null,
       sinceNavigationMs: Math.round(performance.now()),
     };
-    post({ type: "firstFrame", ...times }).catch(() => {});
+    post({ type: "firstFrame", ...times, marks }).catch(() => {});
+    const canvas = document.querySelector("canvas");
+    canvas?.addEventListener("webglcontextlost", () => showError(new Error("WebGL のコンテキストを失いました")));
+    // Right after the frame main.rs draws next (it notifies the view), and again a few seconds on.
+    afterFrame.push(() => post({ type: "report", values: { diagnostics: diagnostics("after-first-frame") } }));
+    setTimeout(() => post({ type: "report", values: { diagnostics: diagnostics("5s-later") } }), 5000);
     return JSON.stringify(times);
   },
 
@@ -107,7 +261,7 @@ globalThis.gashoPoc = {
 
   notify: (title, body) => post({ type: "notify", title, body }),
   report(json) {
-    post({ type: "report", values: JSON.parse(json) }).catch(() => {});
+    post({ type: "report", values: { ...JSON.parse(json), marks, console: [...consoleLines] } }).catch(() => {});
     if (globalThis.gashoShell?.exercise) {
       // After CI's first screenshot (ci/sim-smoke.sh).
       setTimeout(() => exercise().catch(showError), 4000);
@@ -181,20 +335,34 @@ async function exercise() {
 }
 
 try {
-  const wasm = fetch("./gasho-ios-web_bg.wasm");
-  const [bindings, loaded] = await Promise.all([
-    import("./gasho-ios-web.js"),
-    loadPlugin().catch((error) => {
-      pluginError = error;
-      return null;
+  // Fetched and compiled apart from the start of the module, to see what each takes.
+  const wasm = fetch("./gasho-ios-web_bg.wasm").then((response) => {
+    mark("wasm-response");
+    return WebAssembly.compileStreaming(response);
+  });
+  const [bindings, module, loaded] = await Promise.all([
+    import("./gasho-ios-web.js").then((bindings) => {
+      mark("module-imported");
+      return bindings;
     }),
+    wasm.then((module) => {
+      mark("wasm-compiled");
+      return module;
+    }),
+    loadPlugin()
+      .catch((error) => {
+        pluginError = error;
+        return null;
+      })
+      .finally(() => mark("plugin-loaded")),
   ]);
   ui = loaded;
   if (status) {
     status.textContent = "GPUI を起こしています…";
   }
   // Runs main.rs's `main`: GPUI picks WebGPU or WebGL2 and shows its own message if neither works.
-  await bindings.default({ module_or_path: wasm });
+  await bindings.default({ module_or_path: module });
+  mark("wasm-started");
 } catch (error) {
   showError(error);
 }

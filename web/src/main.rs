@@ -37,6 +37,10 @@ mod bridge {
         #[wasm_bindgen(js_namespace = gashoPoc)]
         pub fn now() -> f64;
 
+        /// Notes the time of a step of the start, for the diagnostics.
+        #[wasm_bindgen(js_namespace = gashoPoc)]
+        pub fn mark(name: &str);
+
         /// The bytes of the Japanese font the app bundles (a `Uint8Array`), fetched from the app's custom scheme.
         #[wasm_bindgen(js_namespace = gashoPoc, js_name = fontData)]
         pub fn font_data() -> js_sys::Promise;
@@ -103,6 +107,10 @@ struct Environment {
     secure_context: bool,
     /// Whether `navigator.gpu` exists.
     webgpu: bool,
+    /// The adapter `navigator.gpu.requestAdapter()` gave, if any.
+    webgpu_adapter: Option<String>,
+    /// Why GPUI did not draw with WebGPU, when it did not.
+    webgpu_error: Option<String>,
     cross_origin_isolated: bool,
 }
 
@@ -159,6 +167,7 @@ struct Poc {
     font_error: Option<String>,
     first_frame: Option<FirstFrame>,
     asked_first_frame: bool,
+    rendered: bool,
     plugin: Result<Vec<PluginPart>, String>,
     plugin_drawn: Option<usize>,
     keychain: Keychain,
@@ -170,6 +179,7 @@ struct Poc {
 
 impl Poc {
     fn new(font_load_ms: f64, font_error: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        bridge::mark("window-opened");
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let input = cx.new(|cx| TextInput::new(window, cx).placeholder("日本語で入力して「送信」"));
@@ -206,6 +216,7 @@ impl Poc {
             font_error,
             first_frame: None,
             asked_first_frame: false,
+            rendered: false,
             plugin,
             plugin_drawn: None,
             keychain: Keychain::default(),
@@ -379,6 +390,10 @@ fn value_row(label: &'static str, value: impl Into<SharedString>, cx: &App) -> g
 
 impl Render for Poc {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.rendered {
+            self.rendered = true;
+            bridge::mark("first-render");
+        }
         if !self.asked_first_frame {
             self.asked_first_frame = true;
             let this = cx.entity();
@@ -456,6 +471,16 @@ impl Render for Poc {
                     if environment.webgpu { "あり" } else { "なし" },
                     yes_no(environment.cross_origin_isolated)
                 ),
+                cx,
+            ))
+            .child(value_row(
+                "WebGPU",
+                match (&environment.webgpu_adapter, &environment.webgpu_error) {
+                    (_, Some(error)) => format!("使わなかった：{error}"),
+                    (Some(adapter), None) => format!("adapter：{adapter}"),
+                    (None, None) if environment.backend.is_empty() => "まだ".into(),
+                    (None, None) => "adapter なし".into(),
+                },
                 cx,
             ))
             .child(value_row("最初の絵", first_frame, cx))
@@ -602,10 +627,13 @@ fn js_error(error: &JsValue) -> String {
 }
 
 fn main() {
+    bridge::mark("main");
     gpui_platform::web_init();
     gpui_platform::single_threaded_web()
         .with_assets(egpui::Assets)
         .run(|cx: &mut App| {
+            // GPUI calls this once the browser's graphics (WebGPU or WebGL2) are ready.
+            bridge::mark("graphics-ready");
             egpui::init(cx);
             cx.set_global(egpui::Theme::light());
             // The Japanese font comes from the app's custom scheme; index.js started fetching it with the page.
@@ -614,6 +642,7 @@ fn main() {
             cx.spawn(async move |cx| {
                 let font = font.await;
                 let font_load_ms = bridge::now() - started;
+                bridge::mark("font-loaded");
                 cx.update(|cx| {
                     let font_error = match font {
                         Ok(bytes) => {
@@ -628,6 +657,7 @@ fn main() {
                     if let Some(error) = &font_error {
                         log::error!("gasho-poc: the Japanese font did not load: {error}");
                     }
+                    bridge::mark("font-added");
                     cx.open_window(WindowOptions::default(), move |window, cx| {
                         cx.new(|cx| Poc::new(font_load_ms, font_error, window, cx))
                     })

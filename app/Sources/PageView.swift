@@ -73,7 +73,15 @@ final class Page: NSObject, WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        EventLog.shared.write("page-loaded", ["url": webView.url?.absoluteString ?? ""])
+        let frame = webView.frame
+        let insets = webView.safeAreaInsets
+        EventLog.shared.write("page-loaded", [
+            "url": webView.url?.absoluteString ?? "",
+            // The web view's size in points and the screen's scale: the canvas should come out at this times that.
+            "frame": [frame.origin.x, frame.origin.y, frame.width, frame.height],
+            "scale": webView.window?.screen.scale ?? webView.traitCollection.displayScale,
+            "safeArea": [insets.top, insets.left, insets.bottom, insets.right],
+        ])
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
