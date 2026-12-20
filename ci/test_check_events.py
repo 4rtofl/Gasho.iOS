@@ -2,12 +2,15 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""Tests of ci/check-events.py's telling of the simulator's Metal bug from other crashes (simulator_metal_bug).
+"""Tests of ci/check-events.py: its telling of the simulator's Metal bug from other crashes (simulator_metal_bug), and
+what its check fails on when the screen is not drawn (check).
 
   python3 -B -I ci/test_check_events.py
 """
 
+import contextlib
 import importlib.util
+import io
 import json
 import pathlib
 import sys
@@ -102,6 +105,75 @@ class SimulatorMetalBug(unittest.TestCase):
         report(self.folder, "SimMetalHost-1.ips", DELETE_NULL)
         report(self.folder, "iconservicesagent-1.ips", WEBKIT_XPC, exception="EXC_CRASH")
         self.assertEqual(self.known(), ["SimMetalHost-1.ips"])
+
+
+def events(folder, *names):
+    """An events.jsonl with the page started, its early report (7 parts, the Keychain round trip) and more events."""
+    value = "gasho-canary-1"
+    lines = [
+        {"event": "launched"},
+        {"event": "main", "main": {"sinceLaunchMs": 1000, "sinceNavigationMs": 500}},
+        {"event": "keychain-set", "value": value, "status": 0},
+        {"event": "keychain-get", "value": value, "status": 0},
+        {
+            "event": "report",
+            "early": True,
+            "plugin": {"returned": 7, "modeled": 7, "error": None},
+            "keychain": {"wrote": value, "read": value, "error": None},
+        },
+    ]
+    extra = {
+        # Run 50638299787: wgpu could not make its programs once the context was lost, before GPUI's first frame.
+        "page-error": {
+            "event": "page-error",
+            "pageError": "Unreachable code should not be executed",
+            "diagnostics": {"when": "error", "canvas": {"backing": [1, 1], "contextLost": True}},
+        },
+        "context-lost": {"event": "diagnostics", "diagnostics": {"when": "context-lost", "canvas": {}}},
+        "unknown-page-error": {"event": "page-error", "pageError": "panicked at egpui", "diagnostics": {"canvas": {}}},
+    }
+    lines += [extra[name] for name in names]
+    path = folder / "events.jsonl"
+    path.write_text("\n".join(json.dumps(line) for line in lines))
+    return path
+
+
+class Check(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.folder = pathlib.Path(self.temporary.name)
+        self.crashes = self.folder / "crash-reports"
+        self.crashes.mkdir()
+
+    def tearDown(self):
+        self.temporary.cleanup()
+
+    def check(self, path):
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            return check_events.check(path, [], None, self.crashes)
+
+    def test_nothing_drawn_with_the_metal_bug_passes(self):
+        report(self.crashes, "SimMetalHost-1.ips", DELETE_NULL)
+        self.assertEqual(self.check(events(self.folder, "context-lost", "page-error")), 0)
+
+    def test_nothing_drawn_without_the_metal_bug_fails(self):
+        self.assertEqual(self.check(events(self.folder, "context-lost", "page-error")), 1)
+
+    def test_a_panic_without_a_lost_context_fails_even_with_the_metal_bug(self):
+        report(self.crashes, "SimMetalHost-1.ips", DELETE_NULL)
+        self.assertEqual(self.check(events(self.folder, "unknown-page-error")), 1)
+
+    def test_no_main_fails_even_with_the_metal_bug(self):
+        report(self.crashes, "SimMetalHost-1.ips", DELETE_NULL)
+        path = events(self.folder)
+        path.write_text("\n".join(line for line in path.read_text().splitlines() if '"main"' not in line))
+        self.assertEqual(self.check(path), 1)
+
+    def test_a_wrong_count_in_the_model_fails_even_with_the_metal_bug(self):
+        report(self.crashes, "SimMetalHost-1.ips", DELETE_NULL)
+        path = events(self.folder)
+        path.write_text(path.read_text().replace('"modeled": 7', '"modeled": 6'))
+        self.assertEqual(self.check(path), 1)
 
 
 if __name__ == "__main__":

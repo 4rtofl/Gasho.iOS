@@ -7,13 +7,15 @@
 The shell (app/Sources/EventLog.swift) writes one JSON object a line to Documents/events.jsonl: each message the page
 sent it, and what it did with it. This reads that file and checks the completion conditions that CI can see:
 
-- 1: the page told the shell GPUI opened its window and asked for its first frame (`gpui-frame`); sim-smoke.sh waits
-  for it before the screenshot, and fails when it does not come. Then the page tells the shell when a frame is drawn
-  at the screen's size (`first-frame`), which is part of what is drawn (below). The frame counts only when it was drawn at the screen's size: the canvas's backing is its CSS size times the device
+- 1: the page told the shell it started its wasm module (`main`) and that GPUI opened its window and asked for its
+  first frame (`gpui-frame`); sim-smoke.sh waits for them before the screenshot. Then the page tells the shell when a
+  frame is drawn at the screen's size (`first-frame`). `gpui-frame` and all that follows are part of what is drawn
+  (below). The frame counts only when it was drawn at the screen's size: the canvas's backing is its CSS size times the device
   pixel ratio (`first-frame.canvas`), not the 1x1 GPUI starts with, the context is not lost, and more than
   MIN_CANVAS_DRAWN of the canvas, read back right after the frame, differs from its ground (not the ground alone).
-- 2: the page built the tree of parts the plugin's component returned into GPUI's element tree, and said how many
-  (`report.plugin.drawn`, counted in the tree, not on the screen): as many as the component returned, and as many as plugin/src/lib.rs builds (EXPECTED_PLUGIN_PARTS).
+- 2: the page built the tree of parts the plugin's component returned into its screen's model (the tree before it
+  goes to GPUI), and said how many (`report.plugin.modeled`, in the report it sends before GPUI starts, not waiting
+  for anything drawn): as many as the component returned, and as many as plugin/src/lib.rs builds (EXPECTED_PLUGIN_PARTS).
 - 3: the page wrote a value with the Keychain adapter; the shell wrote it to the Keychain (`keychain-set`), read it
   back (`keychain-get`), and the page got that same value back (`report.keychain.read`).
 - Then, launched with `-GashoExercise`, the page hovers over its screen, moves the focus with Tab (the focus rings) and
@@ -24,12 +26,13 @@ It also checks what the events cannot tell: that the screenshots show a drawn sc
 read with macOS's sips), and that WebKit's GPU process did not crash (--log, the simulator's log), which leaves the
 canvas blank while the page goes on.
 
-What is drawn (condition 1, the screenshots, the GPU process) fails the check, except when the crash reports
-(--crash-folder) show the simulator's Metal bug on GitHub's runners (simulator_metal_bug): then each is a warning, and
-the drawing is seen on a device instead (CONTRIBUTING.md, "iPhone で確かめる"). The plugin's tree, the Keychain and the
-touches fail the check either way.
+What needs the screen drawn (`gpui-frame`, `first-frame`, the screenshots, a lost context or a panic after it,
+WebKit's GPU process, the touches) fails the check, except when the crash reports (--crash-folder) show the
+simulator's Metal bug on GitHub's runners (simulator_metal_bug): then each is a warning, and the drawing is seen on a
+device instead (CONTRIBUTING.md, "iPhone で確かめる"). `main`, the plugin's tree and the Keychain fail it either way.
 
-  check-events.py <events.jsonl> [--wait gpui-frame|first-frame|report|exercise|timeline] [--timeout SECONDS]
+  check-events.py <events.jsonl> [--wait main|report|gpui-frame|first-frame|exercise|timeline] [--optional]
+                  [--stop-on-crash STARTED] [--timeout SECONDS]
                   [--screenshot PNG]... [--log simulator.log] [--crash-folder FOLDER]
   check-events.py --crash-reports FOLDER
 
@@ -108,13 +111,31 @@ def find(events, name):
     return [event for event in events if event.get("event") == name]
 
 
-def wait(path, name, timeout, optional=False):
+# Where macOS writes crash reports, the simulator's Metal host's among them.
+CRASH_REPORTS = pathlib.Path.home() / "Library" / "Logs" / "DiagnosticReports"
+
+
+def metal_host_crashed(since):
+    """Whether the simulator's Metal host wrote a crash report after the file `since` was made."""
+    if since is None or not since.exists() or not CRASH_REPORTS.exists():
+        return False
+    started = since.stat().st_mtime
+    return any(report.stat().st_mtime > started for report in CRASH_REPORTS.glob("SimMetalHost*.ips"))
+
+
+def wait(path, name, timeout, optional=False, crash_since=None):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        found = find(read_events(path), name)
+        events = read_events(path)
+        found = find(events, name)
         if found:
             print(f"{name}: {json.dumps(found[0], ensure_ascii=False)}")
             return 0
+        # With --stop-on-crash, what will not come once the page stopped or the Metal host crashed is not waited for.
+        if crash_since is not None and (find(events, "page-error") or metal_host_crashed(crash_since)):
+            print(f"::notice::Stopped waiting for `{name}`: the page stopped or the simulator's Metal host crashed",
+                  file=sys.stderr)
+            return 1
         time.sleep(1)
     # An optional wait (--optional) only notes it: the check that follows says whether it matters.
     level = "notice" if optional else "error"
@@ -175,9 +196,28 @@ def simulator_metal_bug(folder):
 def check(path, screenshots, log, crash_folder=None):
     events = read_events(path)
     failures = []
-    # What the screen shows: failures, unless the simulator's Metal bug explains them (then warnings: seen on a device).
+    # What needs the screen drawn: failures, unless the simulator's Metal bug explains them (then warnings: seen on a
+    # device). The rest (the page starting, the plugin's tree, the Keychain) fails either way.
     drawing = []
     lines = ["## シミュレーターで確かめたこと", ""]
+
+    def since(event, key):
+        value = event.get(key) or {}
+        return f"アプリの起動から {value.get('sinceLaunchMs')} ms、ページの読み込みから {value.get('sinceNavigationMs')} ms"
+
+    mains = find(events, "main")
+    if mains:
+        lines.append(f"- 1. wasm を動かし始めた知らせ（`main`）：あり（{since(mains[0], 'main')}）")
+    else:
+        failures.append("1: the page never said it started its wasm module (`main`)")
+        lines.append("- 1. wasm を動かし始めた知らせ（`main`）：**無い**")
+
+    gpui_frames = find(events, "gpui-frame")
+    if gpui_frames:
+        lines.append(f"- 1. GPUI の窓と最初の描画の知らせ（`gpui-frame`）：あり（{since(gpui_frames[0], 'gpuiFrame')}）")
+    else:
+        drawing.append("1: the page never said GPUI opened its window and asked for its first frame (`gpui-frame`)")
+        lines.append("- 1. GPUI の窓と最初の描画の知らせ（`gpui-frame`）：**無い**")
 
     for shot in screenshots:
         if not shot.exists():
@@ -194,22 +234,6 @@ def check(path, screenshots, log, crash_folder=None):
             f"- 画面 {shot.name}：背景と違う画素 {drawn}（{share:.1%}。{MIN_DRAWN:.0%} 以上で描けている）"
             f"{'' if ok else ' **何も描かれていない**'}"
         )
-
-    crashes = gpu_crashes(log)
-    if crashes:
-        drawing.append(f"WebKit's GPU process crashed: {crashes[0].strip()}")
-        lines.append(f"- **WebKit の GPU の process が落ちた**（{len(crashes)} 回）")
-
-    gpui_frames = find(events, "gpui-frame")
-    if gpui_frames:
-        frame = gpui_frames[0].get("gpuiFrame") or {}
-        lines.append(
-            f"- 1. GPUI の窓と最初の描画の知らせ：あり（アプリの起動から {frame.get('sinceLaunchMs')} ms、"
-            f"ページの読み込みから {frame.get('sinceNavigationMs')} ms）"
-        )
-    else:
-        failures.append("1: the page never said GPUI opened its window and asked for its first frame (`gpui-frame`)")
-        lines.append("- 1. GPUI の窓と最初の描画の知らせ：**無い**")
 
     first_frames = find(events, "first-frame")
     if first_frames:
@@ -242,41 +266,45 @@ def check(path, screenshots, log, crash_folder=None):
         drawing.append(f"the WebGL context was lost ({len(lost)} times)")
         lines.append("- **WebGL のコンテキストを失った**")
 
-    if drawing:
-        known = simulator_metal_bug(crash_folder)
-        if known:
-            lines += [
-                "",
-                "> [!WARNING]",
-                "> シミュレーターの Metal の不具合（SimMetalHost が WebGL の shader の draw で落ちる）のため、描画は"
-                "実機で見ます（CONTRIBUTING.md の「iPhone で確かめる」）。",
-                f"> クラッシュの報告：{', '.join(known)}。画面は Artifact の simulator.png と simulator-exercised.png。",
-                "",
-            ]
-            for item in drawing:
-                print(f"::warning::{item} (the simulator's Metal bug: seen on a device)", file=sys.stderr)
-        else:
-            failures += drawing
+    crashes = gpu_crashes(log)
+    if crashes:
+        drawing.append(f"WebKit's GPU process crashed: {crashes[0].strip()}")
+        lines.append(f"- **WebKit の GPU の process が落ちた**（{len(crashes)} 回）")
 
+    exercises = find(events, "exercise")
+    if exercises:
+        exercise = exercises[-1].get("exercise") or {}
+        steps = exercise.get("steps") or []
+        ok = steps == ["hover", "focus", "scroll"]
+        if not ok:
+            drawing.append(f"exercise: the page did {steps}, not hover, focus and scroll")
+        lines.append(
+            f"- 触る：{'・'.join(steps) or 'なし'}（{exercise.get('ms')} ms）{'' if ok else ' **足りない**'}"
+        )
+    else:
+        drawing.append("exercise: the page never said it hovered, moved the focus and scrolled")
+        lines.append("- 触る：**知らせが無い**")
+
+    # The early report, sent before GPUI starts: what CI checks (conditions 2 and 3).
     reports = find(events, "report")
-    report = reports[-1] if reports else None
+    report = reports[0] if reports else None
     if report is None:
         failures.append("2, 3: the page never sent `report`")
-        lines.append("- 2・3. 画面に出す値の知らせ：**無い**")
+        lines.append("- 2・3. 部品の数と Keychain の知らせ：**無い**")
     else:
         plugin = report.get("plugin") or {}
-        returned, drawn = plugin.get("returned"), plugin.get("drawn")
-        ok = returned == drawn == EXPECTED_PLUGIN_PARTS
+        returned, modeled = plugin.get("returned"), plugin.get("modeled")
+        ok = returned == modeled == EXPECTED_PLUGIN_PARTS
         if not ok:
             failures.append(
-                f"2: the component returned {returned} parts and the page drew {drawn}; "
+                f"2: the component returned {returned} parts and the page's model holds {modeled}; "
                 f"expected {EXPECTED_PLUGIN_PARTS} for both"
             )
         if plugin.get("error"):
             failures.append(f"2: the plugin failed: {plugin['error']}")
         lines.append(
-            f"- 2. プラグインの部品：component が返したのは {returned}、GPUI の木に組んだのは {drawn}"
-            f"（期待は {EXPECTED_PLUGIN_PARTS}）{'' if ok else ' **違う**'}"
+            f"- 2. プラグインの部品：component が返したのは {returned}、画面のモデル（GPUI に渡す前の木）に組んだのは "
+            f"{modeled}（期待は {EXPECTED_PLUGIN_PARTS}）{'' if ok else ' **違う**'}"
         )
 
         sets = find(events, "keychain-set")
@@ -286,11 +314,7 @@ def check(path, screenshots, log, crash_folder=None):
         stored = sets[-1].get("status") if sets else None
         read = gets[-1].get("value") if gets else None
         returned_to_page = keychain.get("read")
-        ok = (
-            wrote is not None
-            and stored == 0
-            and wrote == read == returned_to_page == keychain.get("wrote")
-        )
+        ok = wrote is not None and stored == 0 and wrote == read == returned_to_page == keychain.get("wrote")
         if not ok:
             failures.append(
                 f"3: the Keychain round trip did not match: page wrote {keychain.get('wrote')!r}, "
@@ -301,34 +325,23 @@ def check(path, screenshots, log, crash_folder=None):
             f"殻が読んだ {read!r}、ページに戻った {returned_to_page!r}{'' if ok else ' **違う**'}"
         )
 
+    # The values the screen shows, from the report sent after GPUI's first frame (`shown`) when there is one.
+    shown = (find(events, "shown") or [None])[-1] or report
+    if shown is not None:
         lines += [
             "",
             "画面に出した値（完了の条件 5。試験にしない）：",
             "",
-            f"- 描画の方式：{report.get('backend')}",
-            f"- secure context：{report.get('secureContext')}（navigator.gpu：{report.get('webgpu')}、"
-            f"crossOriginIsolated：{report.get('crossOriginIsolated')}）",
-            f"- wasm のメモリー：{report.get('wasmMemoryBytes')} B",
-            f"- 字体の読み込み：{round(report.get('fontLoadMs') or 0)} ms",
-            f"- WebGPU を使わなかったわけ：{report.get('webgpuError') or 'なし'}",
+            f"- 描画の方式：{shown.get('backend') or 'まだ（GPUI が描く前）'}",
+            f"- secure context：{shown.get('secureContext')}（navigator.gpu：{shown.get('webgpu')}、"
+            f"crossOriginIsolated：{shown.get('crossOriginIsolated')}）",
+            f"- wasm のメモリー：{shown.get('wasmMemoryBytes')} B",
+            f"- 字体の読み込み：{round(shown.get('fontLoadMs') or 0)} ms",
+            f"- WebGPU を使わなかったわけ：{shown.get('webgpuError') or 'なし'}",
         ]
-        console = report.get("console") or []
+        console = shown.get("console") or []
         if console:
             lines += ["", "ページの console（警告と誤り）：", "", "```", *console, "```"]
-
-    exercises = find(events, "exercise")
-    if exercises:
-        exercise = exercises[-1].get("exercise") or {}
-        steps = exercise.get("steps") or []
-        ok = steps == ["hover", "focus", "scroll"]
-        if not ok:
-            failures.append(f"exercise: the page did {steps}, not hover, focus and scroll")
-        lines.append(
-            f"- 触る：{'・'.join(steps) or 'なし'}（{exercise.get('ms')} ms）{'' if ok else ' **足りない**'}"
-        )
-    else:
-        failures.append("exercise: the page never said it hovered, moved the focus and scrolled")
-        lines.append("- 触る：**知らせが無い**")
 
     loaded = find(events, "page-loaded")
     diagnostics = [event.get("diagnostics") or {} for event in find(events, "diagnostics")]
@@ -343,8 +356,26 @@ def check(path, screenshots, log, crash_folder=None):
 
     for name in ("navigation-failed", "web-process-terminated", "page-error"):
         for event in find(events, name):
-            failures.append(f"{name}: {json.dumps(event, ensure_ascii=False)}")
-            lines.append(f"- **{name}**：{json.dumps(event, ensure_ascii=False)}")
+            text = json.dumps(event, ensure_ascii=False)
+            lines.append(f"- **{name}**：{text[:2000]}")
+            # A panic with the context already lost (wgpu cannot make its programs) comes from what is drawn.
+            canvas = (event.get("diagnostics") or {}).get("canvas") or {}
+            (drawing if name == "page-error" and canvas.get("contextLost") else failures).append(f"{name}: {text[:2000]}")
+
+    if drawing:
+        known = simulator_metal_bug(crash_folder)
+        if known:
+            lines += [
+                "",
+                "> [!WARNING]",
+                "> シミュレーターの Metal の不具合（SimMetalHost が WebGL の shader の draw で落ちる）のため、描画は"
+                "実機で見ます（CONTRIBUTING.md の「iPhone で確かめる」）。",
+                f"> クラッシュの報告：{', '.join(known)}。画面は Artifact の simulator.png と simulator-exercised.png。",
+            ]
+            for item in drawing:
+                print(f"::warning::{item} (the simulator's Metal bug: seen on a device)", file=sys.stderr)
+        else:
+            failures += drawing
 
     print("\n".join(lines))
     for failure in failures:
@@ -402,9 +433,11 @@ def crash_reports(folder):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("events", type=pathlib.Path, nargs="?")
-    parser.add_argument("--wait", choices=["gpui-frame", "first-frame", "report", "exercise", "timeline"])
+    parser.add_argument("--wait", choices=["main", "report", "gpui-frame", "first-frame", "exercise", "timeline"])
     parser.add_argument("--timeout", type=float, default=120)
     parser.add_argument("--optional", action="store_true")
+    # A file made when the run started: stop waiting once the Metal host has crashed since (or the page stopped).
+    parser.add_argument("--stop-on-crash", type=pathlib.Path)
     parser.add_argument("--screenshot", type=pathlib.Path, action="append", default=[])
     parser.add_argument("--log", type=pathlib.Path)
     parser.add_argument("--crash-reports", type=pathlib.Path)
@@ -414,7 +447,7 @@ def main():
     if args.crash_reports:
         return crash_reports(args.crash_reports)
     if args.wait:
-        return wait(args.events, args.wait, args.timeout, args.optional)
+        return wait(args.events, args.wait, args.timeout, args.optional, args.stop_on_crash)
     return check(args.events, args.screenshot, args.log, args.crash_folder)
 
 
