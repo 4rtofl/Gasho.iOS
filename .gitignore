@@ -1,3 +1,12 @@
 /target
 xcuserdata/
 .DS_Store
+# Made by ci/build-web.sh: the plugin turned into JavaScript, the fetched font, and the page the app bundles.
+/web/plugin/
+/web/fonts/
+/web/dist/
+# Made from app/project.yml by XcodeGen, and the page copied into the app by CI.
+/app/GashoCanary.xcodeproj/
+/app/web/
+/app/build/
+/app/Info.plist
