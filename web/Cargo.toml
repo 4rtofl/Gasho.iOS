@@ -1,0 +1,28 @@
+# SPDX-FileCopyrightText: 2026 4rtofl
+#
+# SPDX-License-Identifier: MPL-2.0
+
+[package]
+name = "gasho-ios-web"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "The prototype's page: EGPUI on GPUI for the web, drawn in the shell's WKWebView"
+license = "MPL-2.0"
+
+# Trunk builds this binary for wasm32-unknown-unknown (web/index.html, ci/build-web.sh).
+[[bin]]
+name = "gasho-ios-web"
+path = "src/main.rs"
+
+[dependencies]
+egpui = "0.3.5"
+gpui = { version = "0.3.0", default-features = false }
+# Without `multithreaded` (its default), which needs nightly Rust: one thread with `single_threaded_web()`.
+gpui_platform = { version = "0.3.0", default-features = false }
+js-sys = "0.3"
+log = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"

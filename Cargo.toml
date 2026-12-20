@@ -1,0 +1,15 @@
+# SPDX-FileCopyrightText: 2026 4rtofl
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# The prototype's Rust (4rtofl/Gasho.iOS#2), both for wasm32-unknown-unknown: the GPUI page (web) and the plugin's
+# component (plugin). ci/build-web.sh builds them; the Swift shell is in app.
+[workspace]
+members = ["plugin", "web"]
+resolver = "3"
+
+[profile.release]
+# The page goes into the app, so its size counts; one thread on stable Rust (gpui_platform::single_threaded_web).
+opt-level = "s"
+codegen-units = 16
+panic = "abort"

@@ -1,0 +1,640 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
+//! The prototype's page (4rtofl/Gasho.iOS#2): GPUI built for the web (wasm32, one thread on stable Rust), drawn with
+//! WebGPU or WebGL2 inside the Swift shell's WKWebView.
+//!
+//! One screen of EGPUI's components, the same things as the native proof of concept (4rtofl/gpui-mobile, `poc/egpui`)
+//! so the two can be compared on a phone: Japanese text, emoji, EGPUI's icons, typing Japanese into a `TextInput`, and
+//! memory. It also shows what decides whether this shape can work on iOS: the graphics backend, whether the page is a
+//! secure context, the wasm memory and the time from the app's launch to the first frame. Below them, it draws the
+//! tree of parts a plugin's WIT component returns (plugin/), and it writes a value to the Keychain and reads it back
+//! through the shell.
+//!
+//! The page talks to the shell only through `web/index.js` (`globalThis.gashoPoc`), which posts the four messages the
+//! shell accepts: a notification, the Keychain, the first frame, and the values shown here.
+
+use std::borrow::Cow;
+use std::time::Duration;
+
+use egpui::{ActiveTheme, Button, ButtonVariant, Icon, IconName, TextInput};
+use gpui::{
+    App, Context, Entity, FocusHandle, FontFallbacks, FontWeight, SharedString, Window, WindowOptions, div, prelude::*,
+    px, relative,
+};
+use serde::{Deserialize, Serialize};
+use wasm_bindgen::{JsCast, JsValue};
+use wasm_bindgen_futures::JsFuture;
+
+/// What `web/index.js` puts on `globalThis.gashoPoc` before it starts this module.
+mod bridge {
+    use wasm_bindgen::prelude::*;
+
+    #[wasm_bindgen]
+    extern "C" {
+        /// `performance.now()`: milliseconds since the page started loading.
+        #[wasm_bindgen(js_namespace = gashoPoc)]
+        pub fn now() -> f64;
+
+        /// The bytes of the Japanese font the app bundles (a `Uint8Array`), fetched from the app's custom scheme.
+        #[wasm_bindgen(js_namespace = gashoPoc, js_name = fontData)]
+        pub fn font_data() -> js_sys::Promise;
+
+        /// The browser's side of the graphics as JSON: [`super::Environment`].
+        #[wasm_bindgen(js_namespace = gashoPoc)]
+        pub fn environment() -> String;
+
+        /// Tells the shell the first frame is drawn; returns the times as JSON: [`super::FirstFrame`].
+        #[wasm_bindgen(js_namespace = gashoPoc, js_name = firstFrame)]
+        pub fn first_frame() -> String;
+
+        /// The parts the plugin's component returned, as JSON: a list of [`super::PluginPart`].
+        #[wasm_bindgen(js_namespace = gashoPoc, js_name = pluginParts, catch)]
+        pub fn plugin_parts() -> Result<String, JsValue>;
+
+        /// Has the shell write `value` to the Keychain, then read it back; resolves to the value read.
+        #[wasm_bindgen(js_namespace = gashoPoc, js_name = keychainRoundTrip)]
+        pub fn keychain_round_trip(value: &str) -> js_sys::Promise;
+
+        /// Has the shell post a local notification (asking for permission first); resolves to what happened.
+        #[wasm_bindgen(js_namespace = gashoPoc)]
+        pub fn notify(title: &str, body: &str) -> js_sys::Promise;
+
+        /// Tells the shell the values this screen shows (JSON), for CI to check.
+        #[wasm_bindgen(js_namespace = gashoPoc)]
+        pub fn report(json: &str);
+
+        /// The shell's own memory, as it last pushed it to the page (empty until it has).
+        #[wasm_bindgen(js_namespace = gashoPoc, js_name = shellMemory)]
+        pub fn shell_memory() -> String;
+    }
+}
+
+/// Lines that mix the scripts and marks a chat app shows, written for this prototype.
+const JAPANESE: [&str; 4] = [
+    "今日は雨なので、家でコードを書きます。",
+    "ひらがな・カタカナ・漢字・ﾊﾝｶｸｶﾅ・ＺＥＮＫＡＫＵ",
+    "記号：、。「」『』【】（）〜！？…",
+    "混ぜて：Claude が src/main.rs の 12 行目を直した",
+];
+
+/// Emoji with a skin tone, a flag, ZWJ sequences and a variation selector.
+const EMOJI: &str = "😀 🎉 👍🏾 🇯🇵 👩‍💻 ❤️ 🍙 🧑‍🤝‍🧑";
+
+/// Icons served by `egpui::Assets`.
+const ICONS: [IconName; 6] = [
+    IconName::Search,
+    IconName::Send,
+    IconName::Bell,
+    IconName::Lock,
+    IconName::Cpu,
+    IconName::Timer,
+];
+
+/// The Japanese font the app bundles (ci/fetch-font.sh), used where EGPUI's Geist has no glyph.
+const JAPANESE_FONT: &str = "Noto Sans JP";
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Environment {
+    /// `WebGPU` or `WebGL2`: the context of the canvas GPUI draws on.
+    backend: String,
+    secure_context: bool,
+    /// Whether `navigator.gpu` exists.
+    webgpu: bool,
+    cross_origin_isolated: bool,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FirstFrame {
+    /// From the app's process start, as the shell gave it; missing outside the shell.
+    since_launch_ms: Option<f64>,
+    since_navigation_ms: f64,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+struct PluginPart {
+    id: u32,
+    parent: Option<u32>,
+    kind: String,
+    text: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+struct Keychain {
+    wrote: Option<String>,
+    read: Option<String>,
+    error: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+struct PluginReport {
+    returned: Option<usize>,
+    drawn: Option<usize>,
+    error: Option<String>,
+}
+
+/// What the page tells the shell once it has everything to show (ci/check-events.py reads it).
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Report<'a> {
+    #[serde(flatten)]
+    environment: &'a Environment,
+    first_frame: &'a Option<FirstFrame>,
+    wasm_memory_bytes: f64,
+    font_load_ms: f64,
+    font_error: &'a Option<String>,
+    plugin: PluginReport,
+    keychain: &'a Keychain,
+}
+
+struct Poc {
+    focus: FocusHandle,
+    input: Entity<TextInput>,
+    sent: Vec<SharedString>,
+    environment: Environment,
+    font_load_ms: f64,
+    font_error: Option<String>,
+    first_frame: Option<FirstFrame>,
+    asked_first_frame: bool,
+    plugin: Result<Vec<PluginPart>, String>,
+    plugin_drawn: Option<usize>,
+    keychain: Keychain,
+    notification: Option<SharedString>,
+    wasm_memory_bytes: f64,
+    shell_memory: SharedString,
+    reported: bool,
+}
+
+impl Poc {
+    fn new(font_load_ms: f64, font_error: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
+        let input = cx.new(|cx| TextInput::new(window, cx).placeholder("日本語で入力して「送信」"));
+
+        // The memory lines, every second.
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+                let updated = this.update(cx, |this, cx| {
+                    this.wasm_memory_bytes = wasm_memory_bytes();
+                    this.shell_memory = bridge::shell_memory().into();
+                    cx.notify();
+                });
+                if updated.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+
+        let plugin = bridge::plugin_parts()
+            .map_err(|error| format!("{error:?}"))
+            .and_then(|json| serde_json::from_str::<Vec<PluginPart>>(&json).map_err(|error| error.to_string()));
+        if let Err(error) = &plugin {
+            log::error!("gasho-poc: the plugin failed: {error}");
+        }
+
+        Self {
+            focus,
+            input,
+            sent: Vec::new(),
+            environment: Environment::default(),
+            font_load_ms,
+            font_error,
+            first_frame: None,
+            asked_first_frame: false,
+            plugin,
+            plugin_drawn: None,
+            keychain: Keychain::default(),
+            notification: None,
+            wasm_memory_bytes: wasm_memory_bytes(),
+            shell_memory: SharedString::default(),
+            reported: false,
+        }
+    }
+
+    /// After the first frame: what the browser chose to draw with, then the Keychain round trip.
+    fn after_first_frame(&mut self, cx: &mut Context<Self>) {
+        self.first_frame = serde_json::from_str(&bridge::first_frame()).ok();
+        self.environment = serde_json::from_str(&bridge::environment()).unwrap_or_default();
+        log::info!("gasho-poc: first frame {:?}, {:?}", self.first_frame, self.environment);
+
+        let value = format!("gasho-canary-{}", js_sys::Date::now() as u64);
+        self.keychain.wrote = Some(value.clone());
+        let promise = bridge::keychain_round_trip(&value);
+        cx.spawn(async move |this, cx| {
+            let result = JsFuture::from(promise).await;
+            this.update(cx, |this, cx| {
+                match result {
+                    Ok(read) => this.keychain.read = read.as_string(),
+                    Err(error) => this.keychain.error = Some(js_error(&error)),
+                }
+                this.report_once();
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Tells the shell the shown values once the first frame, the plugin's parts and the Keychain are all in.
+    fn report_once(&mut self) {
+        if self.reported || self.first_frame.is_none() || self.plugin_drawn.is_none() {
+            return;
+        }
+        if self.keychain.read.is_none() && self.keychain.error.is_none() {
+            return;
+        }
+        self.reported = true;
+        let (returned, error) = match &self.plugin {
+            Ok(parts) => (Some(parts.len()), None),
+            Err(error) => (None, Some(error.clone())),
+        };
+        let report = Report {
+            environment: &self.environment,
+            first_frame: &self.first_frame,
+            wasm_memory_bytes: self.wasm_memory_bytes,
+            font_load_ms: self.font_load_ms,
+            font_error: &self.font_error,
+            plugin: PluginReport {
+                returned,
+                drawn: self.plugin_drawn,
+                error,
+            },
+            keychain: &self.keychain,
+        };
+        match serde_json::to_string(&report) {
+            Ok(json) => bridge::report(&json),
+            Err(error) => log::error!("gasho-poc: the report did not serialize: {error}"),
+        }
+    }
+
+    fn send(&mut self, cx: &mut Context<Self>) {
+        let value = self.input.read(cx).value().trim().to_string();
+        if value.is_empty() {
+            return;
+        }
+        self.sent.push(value.into());
+        self.input.update(cx, |input, cx| input.clear(cx));
+        cx.notify();
+    }
+
+    fn notify(&mut self, cx: &mut Context<Self>) {
+        self.notification = Some("通知を頼みました…".into());
+        let promise = bridge::notify("Gasho Canary", "WKWebView の GPUI から出した通知です 🔔");
+        cx.spawn(async move |this, cx| {
+            let result = JsFuture::from(promise).await;
+            this.update(cx, |this, cx| {
+                this.notification = Some(match result {
+                    Ok(status) => status.as_string().unwrap_or_default().into(),
+                    Err(error) => format!("失敗：{}", js_error(&error)).into(),
+                });
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// The plugin's parts as elements, with how many were drawn (parts of a kind the page does not know are not).
+    fn plugin_elements(&self, cx: &App) -> (Vec<gpui::AnyElement>, usize) {
+        let Ok(parts) = &self.plugin else {
+            return (Vec::new(), 0);
+        };
+        let mut drawn = 0;
+        let elements = parts
+            .iter()
+            .filter(|part| part.parent.is_none())
+            .filter_map(|part| plugin_part(part, parts, &mut drawn, cx))
+            .collect();
+        (elements, drawn)
+    }
+}
+
+fn plugin_part(part: &PluginPart, parts: &[PluginPart], drawn: &mut usize, cx: &App) -> Option<gpui::AnyElement> {
+    let theme = cx.theme();
+    let element = match part.kind.as_str() {
+        "heading" => div()
+            .text_size(px(17.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(part.text.clone())
+            .into_any_element(),
+        "text" => div().child(part.text.clone()).into_any_element(),
+        "row" => {
+            let mut children = Vec::new();
+            for child in parts.iter().filter(|child| child.parent == Some(part.id)) {
+                children.extend(plugin_part(child, parts, drawn, cx));
+            }
+            div()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .gap_2()
+                .children(children)
+                .into_any_element()
+        }
+        "chip" => div()
+            .px_2()
+            .py_0p5()
+            .rounded_md()
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.surface)
+            .text_size(px(13.))
+            .child(part.text.clone())
+            .into_any_element(),
+        _ => return None,
+    };
+    *drawn += 1;
+    Some(element)
+}
+
+fn section(title: &'static str, cx: &App) -> gpui::Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(div().text_size(px(13.)).text_color(cx.theme().text_muted).child(title))
+}
+
+fn value_row(label: &'static str, value: impl Into<SharedString>, cx: &App) -> gpui::Div {
+    div()
+        .flex()
+        .flex_row()
+        .gap_3()
+        .child(
+            div()
+                .w(px(132.))
+                .flex_none()
+                .text_color(cx.theme().text_secondary)
+                .child(label),
+        )
+        .child(div().flex_1().child(value.into()))
+}
+
+impl Render for Poc {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.asked_first_frame {
+            self.asked_first_frame = true;
+            let this = cx.entity();
+            // Runs once this frame is drawn: the first frame.
+            window.on_next_frame(move |_, cx| this.update(cx, |this, cx| this.after_first_frame(cx)));
+        }
+
+        let theme = cx.theme().clone();
+        let insets = window.insets().effective();
+
+        let (plugin_elements, drawn) = self.plugin_elements(cx);
+        if self.plugin_drawn != Some(drawn) {
+            self.plugin_drawn = Some(drawn);
+            self.report_once();
+        }
+
+        let japanese = JAPANESE
+            .iter()
+            .fold(section("日本語", cx), |el, line| el.child(div().child(*line)));
+
+        let emoji = section("絵文字", cx).child(div().text_size(px(28.)).child(EMOJI));
+
+        let icons = section("アイコン（egpui::Assets）", cx).child(
+            div().flex().flex_row().gap_4().children(
+                ICONS
+                    .iter()
+                    .map(|name| Icon::new(*name).size(px(24.)).color(theme.text_primary)),
+            ),
+        );
+
+        let input = section("入力（「送信」で下に足す）", cx)
+            .child(egpui::form::Input::new(&self.input).left_icon(Icon::new(IconName::Search)))
+            .child(
+                div().flex().flex_row().gap_2().child(
+                    Button::new("send")
+                        .label("送信")
+                        .left_icon(Icon::new(IconName::Send).size(px(16.)).color(gpui::white()))
+                        .on_click(cx.listener(|this, _, _, cx| this.send(cx))),
+                ),
+            )
+            .children(
+                self.sent
+                    .iter()
+                    .enumerate()
+                    .map(|(i, text)| div().child(format!("{}. {text}", i + 1))),
+            );
+
+        let environment = &self.environment;
+        let first_frame = match &self.first_frame {
+            Some(frame) => match frame.since_launch_ms {
+                Some(launch) => format!(
+                    "アプリの起動から {launch:.0} ms（ページの読み込みから {:.0} ms）",
+                    frame.since_navigation_ms
+                ),
+                None => format!("ページの読み込みから {:.0} ms", frame.since_navigation_ms),
+            },
+            None => "まだ".into(),
+        };
+        let yes_no = |value: bool| if value { "はい" } else { "いいえ" };
+        let graphics = section("この WebView", cx)
+            .child(value_row(
+                "描画の方式",
+                if environment.backend.is_empty() {
+                    "まだ".to_string()
+                } else {
+                    environment.backend.clone()
+                },
+                cx,
+            ))
+            .child(value_row(
+                "secure context",
+                format!(
+                    "{}（navigator.gpu：{}、crossOriginIsolated：{}）",
+                    yes_no(environment.secure_context),
+                    if environment.webgpu { "あり" } else { "なし" },
+                    yes_no(environment.cross_origin_isolated)
+                ),
+                cx,
+            ))
+            .child(value_row("最初の絵", first_frame, cx))
+            .child(value_row(
+                "字体の読み込み",
+                match &self.font_error {
+                    Some(error) => format!("失敗：{error}"),
+                    None => format!("{JAPANESE_FONT}・{:.0} ms", self.font_load_ms),
+                },
+                cx,
+            ));
+
+        let memory = section("メモリー（1 秒ごと）", cx)
+            .child(value_row(
+                "wasm",
+                format!("{:.1} MB", self.wasm_memory_bytes / 1_048_576.),
+                cx,
+            ))
+            .child(value_row(
+                "アプリ（殻）",
+                if self.shell_memory.is_empty() {
+                    SharedString::from("まだ")
+                } else {
+                    self.shell_memory.clone()
+                },
+                cx,
+            ));
+
+        let plugin = section("プラグイン（WIT の component・jco）", cx)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .p_3()
+                    .rounded_lg()
+                    .border_1()
+                    .border_color(theme.border)
+                    .children(plugin_elements),
+            )
+            .child(
+                div()
+                    .text_size(px(13.))
+                    .text_color(theme.text_secondary)
+                    .child(match &self.plugin {
+                        Ok(parts) => format!("component が返した部品 {}・描いた部品 {drawn}", parts.len()),
+                        Err(error) => format!("プラグインが動かない：{error}"),
+                    }),
+            );
+
+        let keychain = &self.keychain;
+        let adapters = section("アダプター", cx)
+            .child(value_row(
+                "Keychain",
+                match (&keychain.wrote, &keychain.read, &keychain.error) {
+                    (_, _, Some(error)) => format!("失敗：{error}"),
+                    (Some(wrote), Some(read), _) if wrote == read => format!("書いて読み返した：{read} ✅"),
+                    (Some(wrote), Some(read), _) => format!("違う：書いた {wrote}・読んだ {read}"),
+                    (Some(_), None, _) => "書いています…".into(),
+                    _ => "まだ".into(),
+                },
+                cx,
+            ))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_3()
+                    .child(
+                        Button::new("notify")
+                            .label("通知を出す")
+                            .variant(ButtonVariant::Secondary)
+                            .left_icon(Icon::new(IconName::Bell).size(px(16.)))
+                            .on_click(cx.listener(|this, _, _, cx| this.notify(cx))),
+                    )
+                    .children(self.notification.clone()),
+            );
+
+        let about = div()
+            .text_size(px(12.))
+            .text_color(theme.text_muted)
+            .child("gpui 0.3.0（Web・1 スレッド）・egpui 0.3.5・Gasho.iOS の試作（4rtofl/Gasho.iOS#2）");
+
+        let mut font = gpui::font(theme.font_sans.clone());
+        font.fallbacks = Some(FontFallbacks::from_fonts(vec![JAPANESE_FONT.to_string()]));
+
+        let root = div()
+            .size_full()
+            .bg(theme.bg)
+            .text_color(theme.text_primary)
+            .font(font)
+            .line_height(relative(1.5))
+            .pt(insets.top)
+            .pb(insets.bottom)
+            .pl(insets.left)
+            .pr(insets.right)
+            .child(
+                div().id("scroll").size_full().overflow_y_scroll().child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .gap_6()
+                        .pt_2()
+                        .px_5()
+                        .pb_10()
+                        .child(
+                            div()
+                                .text_size(px(22.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child("Gasho Canary：WKWebView の GPUI"),
+                        )
+                        .child(graphics)
+                        .child(memory)
+                        .child(japanese)
+                        .child(emoji)
+                        .child(icons)
+                        .child(input)
+                        .child(plugin)
+                        .child(adapters)
+                        .child(about),
+                ),
+            );
+        egpui::focus::root(root, &self.focus, cx)
+    }
+}
+
+/// The size of this module's linear memory.
+fn wasm_memory_bytes() -> f64 {
+    wasm_bindgen::memory()
+        .unchecked_into::<js_sys::WebAssembly::Memory>()
+        .buffer()
+        .unchecked_into::<js_sys::ArrayBuffer>()
+        .byte_length() as f64
+}
+
+fn js_error(error: &JsValue) -> String {
+    error
+        .dyn_ref::<js_sys::Error>()
+        .map(|error| String::from(error.message()))
+        .or_else(|| error.as_string())
+        .unwrap_or_else(|| format!("{error:?}"))
+}
+
+fn main() {
+    gpui_platform::web_init();
+    gpui_platform::single_threaded_web()
+        .with_assets(egpui::Assets)
+        .run(|cx: &mut App| {
+            egpui::init(cx);
+            cx.set_global(egpui::Theme::light());
+            // The Japanese font comes from the app's custom scheme; index.js started fetching it with the page.
+            let started = bridge::now();
+            let font = JsFuture::from(bridge::font_data());
+            cx.spawn(async move |cx| {
+                let font = font.await;
+                let font_load_ms = bridge::now() - started;
+                cx.update(|cx| {
+                    let font_error = match font {
+                        Ok(bytes) => {
+                            let bytes = js_sys::Uint8Array::new(&bytes).to_vec();
+                            cx.text_system()
+                                .add_fonts(vec![Cow::Owned(bytes)])
+                                .err()
+                                .map(|error| format!("{error:#}"))
+                        }
+                        Err(error) => Some(js_error(&error)),
+                    };
+                    if let Some(error) = &font_error {
+                        log::error!("gasho-poc: the Japanese font did not load: {error}");
+                    }
+                    cx.open_window(WindowOptions::default(), move |window, cx| {
+                        cx.new(|cx| Poc::new(font_load_ms, font_error, window, cx))
+                    })
+                    .detach_and_log_err(cx);
+                    cx.activate(true);
+                });
+            })
+            .detach();
+        });
+}

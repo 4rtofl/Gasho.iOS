@@ -1,0 +1,43 @@
+<!--
+SPDX-FileCopyrightText: 2026 4rtofl
+
+SPDX-License-Identifier: MPL-2.0
+-->
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <!-- viewport-fit=cover: GPUI reads the safe area from CSS (env(safe-area-inset-*)) and pads the screen itself. -->
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"
+    />
+    <title>Gasho Canary</title>
+    <link data-trunk rel="rust" href="Cargo.toml" data-bin="gasho-ios-web" data-bindgen-target="web" data-wasm-opt="s" />
+    <script data-trunk type="module" src="index.js"></script>
+    <!-- The plugin's component turned into JavaScript by jco, and the Japanese font with its license (ci/build-web.sh). -->
+    <link data-trunk rel="copy-dir" href="plugin" />
+    <link data-trunk rel="copy-dir" href="fonts" />
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        overflow: hidden;
+        background: #ffffff;
+        -webkit-text-size-adjust: 100%;
+      }
+      #status {
+        position: fixed;
+        inset: env(safe-area-inset-top) 1rem auto 1rem;
+        padding: 1rem;
+        font: 15px -apple-system, system-ui, sans-serif;
+        white-space: pre-wrap;
+        color: #202030;
+      }
+    </style>
+  </head>
+  <body>
+    <p id="status" role="status">読み込んでいます…</p>
+  </body>
+</html>
