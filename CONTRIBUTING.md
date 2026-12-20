@@ -57,10 +57,16 @@ gh run view <run の ID> -R 4rtofl/Gasho.iOS --log-failed
 | --- | --- | --- |
 | `fmt` | Linux | `reuse lint` と `cargo fmt --all --check` |
 | `web` | Linux | `ci/build-web.sh`：egpui の時計を直した写しを作る（下の「[egpui の時計](#egpui-の時計)」）。プラグインの component（`plugin/`）を wasm32-unknown-unknown に組み、`jco new` で component にし、`jco transpile` で JavaScript に直す。日本語の字体を取る（下の「[字体](#字体)」）。GPUI の画面（`web/`）を Trunk で組む。できたページ（`web/dist`）を Artifact `web-dist` に残す |
-| `ios` | macOS（Xcode 26） | `web-dist` を `app/web` に置き、XcodeGen（`app/project.yml`）で作ったプロジェクトをシミュレーター向けに組む。`ci/sim-smoke.sh` で起動し、ページが最初の絵を描いた知らせを待ってから画面を撮る。部品の数と Keychain の往復を `ci/check-events.py` で確かめる。続けて、ページが合成の事件で自分を触り（`-GashoExercise`。hover・Tab での focus の輪・スクロール）、そのあいだに壊れない（wasm の panic などが出ない）ことを確かめ、もう 1 枚撮る。結果を job の要約に書く。画像（`simulator.png`・`simulator-exercised.png`）・殻の知らせ（`events.jsonl`）・ログを Artifact `ios-simulator` に残す |
+| `ios` | macOS（Xcode 26） | `web-dist` を `app/web` に置き、XcodeGen（`app/project.yml`）で作ったプロジェクトをシミュレーター向けに組む。`ci/sim-smoke.sh` で起動し、ページが「GPUI が窓を開いて最初の描画を求めた」と知らせる（`gpui-frame`）のを待ってから画面を撮る。プラグインの部品の数（GPUI の木で数えたもの）と Keychain の往復を `ci/check-events.py` で確かめる。続けて、ページが合成の事件で自分を触り（`-GashoExercise`。hover・Tab での focus の輪・スクロール）、そのあいだに壊れない（wasm の panic などが出ない）ことを確かめ、もう 1 枚撮る。描けたか（画面の大きさで描いた最初の絵・撮った画面が白くない・WebKit の GPU の process が落ちない）も確かめる。結果を job の要約に書く。画像（`simulator.png`・`simulator-exercised.png`）・殻の知らせ（`events.jsonl`）・ログ・クラッシュの報告（`crash-reports/`）を Artifact `ios-simulator` に残す |
 | `testflight` | macOS（Xcode 26） | main への push と `workflow_dispatch` のときだけ。下の「[TestFlight](#testflight)」の secret がすべてあるときだけ、署名して TestFlight に上げる。無ければ、上げなかったことを job の要約に書いて通る |
 
-殻（`app/Sources`）は、ページから 4 種の知らせ（`notify`・`keychain`・`firstFrame`・`report`）だけを受け、受けた知らせと結果を、アプリの `Documents/events.jsonl` に 1 行 1 つの JSON で書きます。CI はシミュレーターでこのファイルを読みます。
+殻（`app/Sources`）は、ページから 4 種の知らせ（`notify`・`keychain`・`firstFrame`・`report`）だけを受け、受けた知らせと結果を、アプリの `Documents/events.jsonl` に 1 行 1 つの JSON で書きます。CI はシミュレーターでこのファイルを読みます。`report` には、見せる値のほか、白い画面や遅い起動のわけを探す手がかり（`diagnostics`・`timeline`：起動の段ごとの時刻、canvas の大きさ、描いた直後に読み返した画素、WebGPU を使わなかったわけ、console の警告と誤り）も入ります。
+
+### シミュレーターで描けないとき
+
+GitHub の macOS のランナー（準仮想の GPU の VM）では、シミュレーターの Metal を Mac の側で受け持つ SimMetalHost が、WebGL の shader の draw で落ちます。GPUI に関わらず、WebGL2 で三角を 1 つ描くだけのページでも落ち、Xcode 26.2・26.4.1・26.6 のどれでも同じでした（[4rtofl/Gasho.iOS#4](https://github.com/4rtofl/Gasho.iOS/pull/4) の run 50630252357・50632255010）。同じランナーの macOS の Safari でも、WebGL の context を失います（run 50635507754）。そのため、シミュレーターの画面は白いままです。
+
+`ci/check-events.py` は、描けたかの確かめが落ちたとき、`crash-reports/` の報告がこの不具合だけ（`simulator_metal_bug`：SimMetalHost の `MTLReportFailure` の assert と、立ち直ったあとの `MTLSimApplicationContext` の中の null、WebKit の GPU の process の XPC の誤り）なら、job を落とさずに要約に warning を書きます。画面が描けることは、実機で確かめます（下の「[iPhone で確かめる](#iphone-で確かめる)」）。報告が無いのに白いとき、ほかの所で落ちたときは、job を落とします。
 
 シミュレーターの画像やアプリを手元で見るときは、ビルドせずに Artifact を受け取ります。
 
@@ -130,7 +136,7 @@ TestFlight の内部のテストで iPhone に入れ、次を見ます（[4rtofl
 1. 日本語の変換：入力欄で、ローマ字入力とかな入力の両方で、変換の候補・確定・削除・カーソルの移動ができるか。「送信」で下の一覧に入るか
 2. キーボードが出たときに、入力欄が隠れないか（画面を下までスクロールしてから入力欄に触れる）
 3. スクロールと慣性。120Hz（ProMotion）の iPhone で滑らかか
-4. WebGPU で描けているか：画面の「描画の方式」が WebGPU か WebGL2 か、「secure context」と navigator.gpu の有無
+4. 描けているか：画面が白くならず、日本語・絵文字・アイコンが出るか。しばらく触っても、画面が消えない（WebKit の GPU の process が落ちない）か。画面の「描画の方式」が WebGPU か WebGL2 か、「WebGPU」の行（使わなかったわけ）、「secure context」と navigator.gpu の有無。シミュレーターでは描けないため（上の「[シミュレーターで描けないとき](#シミュレーターで描けないとき)」）、ここで見ます
 5. 通知と Keychain：「通知を出す」で許可を聞かれ、許すと 1 秒後に通知が出るか。「Keychain」に「書いて読み返した」と出るか
 6. メモリーと起動の時間：画面の「メモリー」（wasm と、アプリの殻の footprint）と「最初の絵」（アプリの起動から最初の絵までの ms）。WebKit の側のメモリーは、アプリからは読めないので、Mac の Safari の Web インスペクター（設定の「Web インスペクタ」を入れ、Mac につなぐ）か Xcode の Instruments で見る
 

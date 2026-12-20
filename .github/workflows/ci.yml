@@ -116,37 +116,6 @@ jobs:
           path: simulator
           if-no-files-found: warn
 
-  # For a while only (4rtofl/Gasho.iOS#2): GPUI's page in the runner's Safari, which draws with the runner's GPU
-  # without the simulator's Metal host (ci/safari-smoke.py). It never fails the run.
-  safari-probe:
-    name: safari-probe
-    needs: web
-    runs-on: macos-26
-    timeout-minutes: 15
-    continue-on-error: true
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: web-dist
-          path: web-dist
-      - run: sudo safaridriver --enable
-      - name: Open the page in Safari
-        run: |
-          mkdir -p safari
-          touch safari/.started
-          python3 -I ci/safari-smoke.py web-dist safari >> "$GITHUB_STEP_SUMMARY" || true
-          mkdir -p safari/crash-reports
-          find "$HOME/Library/Logs/DiagnosticReports" -type f -newer safari/.started \
-            \( -name '*.ips' -o -name '*.crash' \) -exec cp {} safari/crash-reports/ \; 2>/dev/null || true
-          python3 -I ci/check-events.py --crash-reports safari/crash-reports >> "$GITHUB_STEP_SUMMARY" || true
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: safari-probe
-          path: safari
-          if-no-files-found: warn
-
   # On main and when run by hand: signed with Apple Distribution and uploaded to TestFlight for internal testing,
   # only when all the Apple secrets are set; without them, it says so in the job's summary and passes
   # (CONTRIBUTING.md, "TestFlight").

@@ -12,17 +12,6 @@
 // screen stays blank or slow (`diagnostics`): the time each step of the start took, the canvas, what WebGPU gave,
 // pixels read back right after GPUI drew, and the console's warnings and errors.
 
-// Under CI in Safari (ci/safari-smoke.py): ?preserve keeps the canvas's drawing buffer after each frame, so it can be
-// read at any time; ?snapshot keeps an image of the canvas at the first frame (gashoPage.canvasImage).
-const query = new URLSearchParams(location.search);
-const snapshot = query.has("snapshot");
-if (query.has("preserve")) {
-  const getContext = HTMLCanvasElement.prototype.getContext;
-  HTMLCanvasElement.prototype.getContext = function (kind, attributes) {
-    return getContext.call(this, kind, kind === "webgl2" ? { ...attributes, preserveDrawingBuffer: true } : attributes);
-  };
-}
-
 const status = document.getElementById("status");
 const handler = globalThis.webkit?.messageHandlers?.gasho;
 
@@ -246,12 +235,7 @@ function webgpuError() {
   return webgpu?.error ?? null;
 }
 
-// Every message the page meant for the shell, also kept here: in Safari, without the shell, CI reads them through
-// WebDriver (ci/safari-smoke.py).
-globalThis.gashoPage = { messages: [] };
-
 function post(message) {
-  globalThis.gashoPage.messages.push({ at: Math.round(performance.now()), ...message });
   if (!handler) {
     return Promise.reject(new Error("殻がありません（WKWebView の外で開いています）"));
   }
@@ -334,6 +318,23 @@ globalThis.gashoPoc = {
   firstFrame() {
     const launchedAt = globalThis.gashoShell?.launchedAtMs;
     mark("gpui-first-frame");
+    // GPUI opened its window and asked for its first frame: what CI waits for before its screenshot.
+    post({
+      type: "report",
+      values: {
+        gpuiFrame: {
+          sinceLaunchMs: typeof launchedAt === "number" ? Math.round(Date.now() - launchedAt) : null,
+          sinceNavigationMs: Math.round(performance.now()),
+        },
+        marks,
+      },
+    }).catch(() => {});
+    // Losing the context leaves the screen blank while the page goes on: told as a clue (ci/check-events.py counts it
+    // with what is drawn).
+    document.querySelector("canvas")?.addEventListener("webglcontextlost", () => {
+      console.error("WebGL のコンテキストを失いました");
+      post({ type: "report", values: { diagnostics: diagnostics("context-lost") } }).catch(() => {});
+    });
     return new Promise((resolve) => {
       const check = () => {
         const canvas = canvasState();
@@ -355,13 +356,6 @@ globalThis.gashoPoc = {
           sinceNavigationMs: Math.round(performance.now()),
         };
         post({ type: "firstFrame", ...times, marks, canvas }).catch(() => {});
-        if (snapshot) {
-          // For CI in Safari (ci/safari-smoke.py): the canvas itself, to compare with the screenshot.
-          globalThis.gashoPage.canvasImage = document.querySelector("canvas")?.toDataURL("image/png") ?? null;
-        }
-        document.querySelector("canvas")?.addEventListener("webglcontextlost", () => {
-          showError(new Error("WebGL のコンテキストを失いました"));
-        });
         post({ type: "report", values: { diagnostics: diagnostics("first-frame") } }).catch(() => {});
         sampleTimeline();
         resolve(JSON.stringify(times));

@@ -11,10 +11,10 @@ import WebKit
 ///
 /// - `notify`: posts a local notification, asking for permission the first time.
 /// - `keychain`: `set` writes a value to the Keychain, `get` reads it back.
-/// - `firstFrame`: the page drew its first frame.
-/// - `report`: the values the page shows (for CI to check: ci/check-events.py), what it touched on its own screen
-///   (`exercise`, under CI), what helps find why the screen stays blank or slow (`diagnostics`), or why it stopped
-///   (`pageError`).
+/// - `firstFrame`: the page drew its first frame at the screen's size.
+/// - `report`: the values the page shows (for CI to check: ci/check-events.py), that GPUI opened its window and asked
+///   for its first frame (`gpuiFrame`), what it touched on its own screen (`exercise`, under CI), what helps find why
+///   the screen stays blank or slow (`diagnostics`, `timeline`), or why it stopped (`pageError`).
 ///
 /// Every message and what came of it goes to the event log (EventLog), which CI reads on the simulator.
 @MainActor
@@ -41,6 +41,7 @@ final class Adapter: NSObject, WKScriptMessageHandlerWithReply {
             let values = body["values"] as? [String: Any] ?? [:]
             let name = values["pageError"] != nil ? "page-error"
                 : values["exercise"] != nil ? "exercise"
+                : values["gpuiFrame"] != nil ? "gpui-frame"
                 : values["diagnostics"] != nil ? "diagnostics"
                 : values["timeline"] != nil ? "timeline"
                 : "report"
