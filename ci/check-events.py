@@ -25,7 +25,7 @@ canvas blank while the page goes on.
 
 What is drawn (condition 1, the screenshots, the GPU process) fails the check, except when the crash reports
 (--crash-folder) show the simulator's Metal bug on GitHub's runners (simulator_metal_bug): then each is a warning, and
-the drawing is seen on a device and in Safari (ci/safari-smoke.py) instead. The plugin's tree, the Keychain and the
+the drawing is seen on a device instead (CONTRIBUTING.md, "iPhone で確かめる"). The plugin's tree, the Keychain and the
 touches fail the check either way.
 
   check-events.py <events.jsonl> [--wait first-frame|report|exercise|timeline] [--timeout SECONDS]
@@ -221,6 +221,11 @@ def check(path, screenshots, log, crash_folder=None):
     else:
         drawing.append("1: the page never sent `first-frame` (a frame drawn at the screen's size)")
         lines.append("- 1. 最初の絵の知らせ：**無い**")
+
+    lost = [event for event in find(events, "diagnostics") if (event.get("diagnostics") or {}).get("when") == "context-lost"]
+    if lost:
+        drawing.append(f"the WebGL context was lost ({len(lost)} times)")
+        lines.append("- **WebGL のコンテキストを失った**")
 
     if drawing:
         known = simulator_metal_bug(crash_folder)
