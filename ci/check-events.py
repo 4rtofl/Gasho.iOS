@@ -152,8 +152,10 @@ def simulator_metal_bug(folder):
     (AppleParavirtGPUMetalIOGPUFamily, decoding argumentEncoderSetValues); the host it restarts then dereferences null
     in its handlers of the simulator's messages (MTLSimApplicationContext::newObjectCommand_DEPRECATED, deleteObject,
     newCommandQueueWithDescriptor, newFunction). WebKit's GPU process aborts on the lost connection
-    (MTLSimulator_encountered_XPC_error). Counted as that bug only when there is a SimMetalHost report and every
-    SimMetalHost and WebKit GPU report is one of those; any other crash is not. The assert's report may be missing (run
+    (MTLSimulator_encountered_XPC_error), and so do other processes that use the simulator's Metal (iconservicesagent
+    in run 50640639849). Counted as that bug only when there is a SimMetalHost report, every SimMetalHost report is one
+    of those, and every other report is that abort; any other crash is not, nor is any crash of the app (GashoCanary)
+    or the page (com.apple.WebKit.WebContent), the abort included. The assert's report may be missing (run
     50636644202 collected only a null in deleteObject), and so may WebKit's.
     """
     reports = sorted(folder.glob("*.ips")) if folder and folder.exists() else []
@@ -161,8 +163,9 @@ def simulator_metal_bug(folder):
     host = False
     for report in reports:
         name = report.name
-        if not name.startswith(("SimMetalHost", "com.apple.WebKit.GPU")):
-            continue
+        # The app and the page must not crash, whatever the reason.
+        if name.startswith(("GashoCanary", "com.apple.WebKit.WebContent")):
+            return []
         _, _, body = report.read_text(errors="replace").partition("\n")
         try:
             body = json.loads(body)
@@ -186,6 +189,8 @@ def simulator_metal_bug(folder):
             host = True
             known = assertion or null
         else:
+            # Any other process using the simulator's Metal (WebKit's GPU process, iconservicesagent) aborts on the
+            # lost connection to the host.
             known = "MTLSimulator_encountered_XPC_error" in places
         if not known:
             return []
