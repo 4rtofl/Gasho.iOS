@@ -212,7 +212,8 @@ struct EarlyReport<'a> {
 }
 
 impl Early {
-    fn start() -> Rc<Self> {
+    /// Builds the model, does the Keychain round trip and sends the early report; resolves once it is sent.
+    async fn start() -> Rc<Self> {
         let parts = bridge::plugin_parts()
             .map_err(|error| format!("{error:?}"))
             .and_then(|json| serde_json::from_str::<Vec<PluginPart>>(&json).map_err(|error| error.to_string()));
@@ -227,25 +228,23 @@ impl Early {
 
         let value = format!("gasho-canary-{}", js_sys::Date::now() as u64);
         early.keychain.borrow_mut().wrote = Some(value.clone());
-        let promise = bridge::keychain_round_trip(&value);
-        let this = early.clone();
-        wasm_bindgen_futures::spawn_local(async move {
-            let result = JsFuture::from(promise).await;
-            match result {
-                Ok(read) => this.keychain.borrow_mut().read = read.as_string(),
-                Err(error) => this.keychain.borrow_mut().error = Some(js_error(&error)),
-            }
-            let keychain = this.keychain.borrow();
+        let result = JsFuture::from(bridge::keychain_round_trip(&value)).await;
+        match result {
+            Ok(read) => early.keychain.borrow_mut().read = read.as_string(),
+            Err(error) => early.keychain.borrow_mut().error = Some(js_error(&error)),
+        }
+        {
+            let keychain = early.keychain.borrow();
             let report = EarlyReport {
                 early: true,
-                plugin: this.plugin_report(),
+                plugin: early.plugin_report(),
                 keychain: &keychain,
             };
             match serde_json::to_string(&report) {
                 Ok(json) => bridge::report(&json),
                 Err(error) => log::error!("gasho-poc: the report did not serialize: {error}"),
             }
-        });
+        }
         early
     }
 
@@ -723,10 +722,18 @@ fn js_error(error: &JsValue) -> String {
 
 fn main() {
     bridge::mark("main");
-    // Before GPUI starts, and whatever becomes of it: the plugin's parts into the screen's model, the Keychain round
-    // trip and the early report.
-    let early = Early::start();
     gpui_platform::web_init();
+    // Before GPUI starts, and whatever becomes of it: the plugin's parts into the screen's model, the Keychain round
+    // trip and the early report. GPUI starts only once the report is out: starting it holds the page's one thread for
+    // seconds (run 50640639849: 4.5 s), and a crash then would keep the report from going.
+    wasm_bindgen_futures::spawn_local(async {
+        let early = Early::start().await;
+        start_gpui(early);
+    });
+}
+
+/// Starts GPUI and opens the prototype's window.
+fn start_gpui(early: Rc<Early>) {
     gpui_platform::single_threaded_web()
         .with_assets(egpui::Assets)
         .run(|cx: &mut App| {
