@@ -8,6 +8,8 @@ The shell (app/Sources/EventLog.swift) writes one JSON object a line to Document
 sent it, and what it did with it. This reads that file and checks the completion conditions that CI can see:
 
 - 1: the page told the shell it drew its first frame (`first-frame`). sim-smoke.sh waits for it before the screenshot.
+  The frame counts only when it was drawn at the screen's size: the canvas's backing is its CSS size times the device
+  pixel ratio (`first-frame.canvas`), not the 1x1 GPUI starts with, and the context is not lost.
 - 2: the page drew the tree of parts the plugin's component returned, and said how many it drew (`report.plugin`): as
   many as the component returned, and as many as plugin/src/lib.rs builds (EXPECTED_PLUGIN_PARTS).
 - 3: the page wrote a value with the Keychain adapter; the shell wrote it to the Keychain (`keychain-set`), read it
@@ -138,9 +140,20 @@ def check(path, screenshots, log):
     first_frames = find(events, "first-frame")
     if first_frames:
         frame = first_frames[0]
+        canvas = frame.get("canvas") or {}
+        css = canvas.get("css") or [0, 0]
+        ratio = canvas.get("devicePixelRatio") or 0
+        backing = canvas.get("backing") or [0, 0]
+        expected = [round(side * ratio) for side in css]
+        sized = backing[0] > 1 and backing[1] > 1 and all(abs(a - b) <= 2 for a, b in zip(backing, expected))
+        if not sized:
+            failures.append(f"1: the first frame was drawn at {backing}, not the screen's {expected} (CSS {css} x {ratio})")
+        if canvas.get("contextLost"):
+            failures.append("1: the context was lost when the first frame came")
         lines.append(
             f"- 1. 最初の絵の知らせ：あり（アプリの起動から {frame.get('sinceLaunchMs')} ms、"
-            f"ページの読み込みから {frame.get('sinceNavigationMs')} ms）"
+            f"ページの読み込みから {frame.get('sinceNavigationMs')} ms、canvas {backing[0]}×{backing[1]}"
+            f"{'' if sized else f' **画面の大きさ {expected[0]}×{expected[1]} でない**'}）"
         )
     else:
         failures.append("1: the page never sent `first-frame`")
@@ -242,7 +255,7 @@ def check(path, screenshots, log):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("events", type=pathlib.Path)
-    parser.add_argument("--wait", choices=["first-frame", "report", "exercise"])
+    parser.add_argument("--wait", choices=["first-frame", "report", "exercise", "timeline", "control"])
     parser.add_argument("--timeout", type=float, default=120)
     parser.add_argument("--screenshot", type=pathlib.Path, action="append", default=[])
     parser.add_argument("--log", type=pathlib.Path)
