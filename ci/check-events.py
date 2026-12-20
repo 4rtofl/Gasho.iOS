@@ -7,12 +7,12 @@
 The shell (app/Sources/EventLog.swift) writes one JSON object a line to Documents/events.jsonl: each message the page
 sent it, and what it did with it. This reads that file and checks the completion conditions that CI can see:
 
-- 1: the page told the shell it drew its first frame (`first-frame`). sim-smoke.sh waits for it before the screenshot.
-  The frame counts only when it was drawn at the screen's size: the canvas's backing is its CSS size times the device
+- 1: the page told the shell it drew its first frame (`first-frame`). sim-smoke.sh waits for it (after the report)
+  before the screenshot. The frame counts only when it was drawn at the screen's size: the canvas's backing is its CSS size times the device
   pixel ratio (`first-frame.canvas`), not the 1x1 GPUI starts with, the context is not lost, and more than
   MIN_CANVAS_DRAWN of the canvas, read back right after the frame, differs from its ground (not the ground alone).
-- 2: the page drew the tree of parts the plugin's component returned, and said how many it drew (`report.plugin`): as
-  many as the component returned, and as many as plugin/src/lib.rs builds (EXPECTED_PLUGIN_PARTS).
+- 2: the page built the tree of parts the plugin's component returned into GPUI's element tree, and said how many
+  (`report.plugin.drawn`, counted in the tree, not on the screen): as many as the component returned, and as many as plugin/src/lib.rs builds (EXPECTED_PLUGIN_PARTS).
 - 3: the page wrote a value with the Keychain adapter; the shell wrote it to the Keychain (`keychain-set`), read it
   back (`keychain-get`), and the page got that same value back (`report.keychain.read`).
 - Then, launched with `-GashoExercise`, the page hovers over its screen, moves the focus with Tab (the focus rings) and
@@ -23,8 +23,14 @@ It also checks what the events cannot tell: that the screenshots show a drawn sc
 read with macOS's sips), and that WebKit's GPU process did not crash (--log, the simulator's log), which leaves the
 canvas blank while the page goes on.
 
-  check-events.py <events.jsonl> [--wait first-frame|report|exercise] [--timeout SECONDS]
-                  [--screenshot PNG]... [--log simulator.log]
+What is drawn (condition 1, the screenshots, the GPU process) fails the check, except when the crash reports
+(--crash-folder) show the simulator's Metal bug on GitHub's runners (simulator_metal_bug): then each is a warning, and
+the drawing is seen on a device and in Safari (ci/safari-smoke.py) instead. The plugin's tree, the Keychain and the
+touches fail the check either way.
+
+  check-events.py <events.jsonl> [--wait first-frame|report|exercise|timeline] [--timeout SECONDS]
+                  [--screenshot PNG]... [--log simulator.log] [--crash-folder FOLDER]
+  check-events.py --crash-reports FOLDER
 
 With --wait, it waits (up to --timeout) for an event of that name and fails if none comes; without it, it checks the
 conditions and prints a Markdown summary of what it saw. It exits 1 when a check fails.
@@ -113,9 +119,60 @@ def wait(path, name, timeout):
     return 1
 
 
-def check(path, screenshots, log):
+def simulator_metal_bug(folder):
+    """The crash reports that show the simulator's Metal bug, or [] when they do not all show it.
+
+    On GitHub's macOS runners (VMs with a paravirtual GPU), the simulator's Metal host (SimMetalHost, on the Mac's side)
+    crashes on any WebGL draw with a shader (run 50632255010: plain WebGL2 pages without GPUI too, on Xcode 26.2,
+    26.4.1 and 26.6). It crashes first on an assert (MTLReportFailure) in the paravirtual GPU's driver
+    (AppleParavirtGPUMetalIOGPUFamily, decoding argumentEncoderSetValues); the host it restarts then dereferences null
+    in its handlers of the simulator's messages (MTLSimApplicationContext::newObjectCommand_DEPRECATED, deleteObject,
+    newCommandQueueWithDescriptor, newFunction). WebKit's GPU process aborts on the lost connection
+    (MTLSimulator_encountered_XPC_error). Counted as that bug only when there is a SimMetalHost report with the assert
+    and every SimMetalHost and WebKit GPU report is one of those; any other crash is not.
+    """
+    reports = sorted(folder.glob("*.ips")) if folder and folder.exists() else []
+    named = []
+    asserted = False
+    for report in reports:
+        name = report.name
+        if not name.startswith(("SimMetalHost", "com.apple.WebKit.GPU")):
+            continue
+        _, _, body = report.read_text(errors="replace").partition("\n")
+        try:
+            body = json.loads(body)
+        except ValueError:
+            return []
+        threads = body.get("threads") or []
+        faulting = body.get("faultingThread")
+        frames = threads[faulting].get("frames") or [] if isinstance(faulting, int) and faulting < len(threads) else []
+        images = body.get("usedImages") or []
+        places = " ".join(
+            f"{images[frame['imageIndex']].get('name', '') if 0 <= frame.get('imageIndex', -1) < len(images) else ''}"
+            f":{frame.get('symbol', '')}"
+            for frame in frames
+        )
+        exception = body.get("exception") or {}
+        if name.startswith("SimMetalHost"):
+            assertion = "MTLReportFailure" in places and (
+                "argumentEncoderSetValues" in places or "AppleParavirtGPU" in places
+            )
+            null = exception.get("type") == "EXC_BAD_ACCESS" and "MTLSimApplicationContext::" in places
+            asserted = asserted or assertion
+            known = assertion or null
+        else:
+            known = "MTLSimulator_encountered_XPC_error" in places
+        if not known:
+            return []
+        named.append(name)
+    return named if asserted else []
+
+
+def check(path, screenshots, log, crash_folder=None):
     events = read_events(path)
     failures = []
+    # What the screen shows: failures, unless the simulator's Metal bug explains them (then warnings: seen on a device).
+    drawing = []
     lines = ["## シミュレーターで確かめたこと", ""]
 
     for shot in screenshots:
@@ -126,7 +183,7 @@ def check(path, screenshots, log):
         share, drawn = screenshot_drawn(shot)
         ok = share >= MIN_DRAWN
         if not ok:
-            failures.append(
+            drawing.append(
                 f"{shot.name}: {drawn} pixels ({share:.2%}) below the status bar differ from the ground; the screen is blank"
             )
         lines.append(
@@ -136,7 +193,7 @@ def check(path, screenshots, log):
 
     crashes = gpu_crashes(log)
     if crashes:
-        failures.append(f"WebKit's GPU process crashed: {crashes[0].strip()}")
+        drawing.append(f"WebKit's GPU process crashed: {crashes[0].strip()}")
         lines.append(f"- **WebKit の GPU の process が落ちた**（{len(crashes)} 回）")
 
     first_frames = find(events, "first-frame")
@@ -149,20 +206,37 @@ def check(path, screenshots, log):
         expected = [round(side * ratio) for side in css]
         sized = backing[0] > 1 and backing[1] > 1 and all(abs(a - b) <= 2 for a, b in zip(backing, expected))
         if not sized:
-            failures.append(f"1: the first frame was drawn at {backing}, not the screen's {expected} (CSS {css} x {ratio})")
+            drawing.append(f"1: the first frame was drawn at {backing}, not the screen's {expected} (CSS {css} x {ratio})")
         if canvas.get("contextLost"):
-            failures.append("1: the context was lost when the first frame came")
+            drawing.append("1: the context was lost when the first frame came")
         drawn = (canvas.get("drawn") or {}).get("share") or 0
         if drawn < MIN_CANVAS_DRAWN:
-            failures.append(f"1: only {drawn:.2%} of the canvas differs from its ground at the first frame")
+            drawing.append(f"1: only {drawn:.2%} of the canvas differs from its ground at the first frame")
         lines.append(
             f"- 1. 最初の絵の知らせ：あり（アプリの起動から {frame.get('sinceLaunchMs')} ms、"
-            f"ページの読み込みから {frame.get('sinceNavigationMs')} ms、canvas {backing[0]}×{backing[1]}"
+            f"ページの読み込みから {frame.get('sinceNavigationMs')} ms、canvas {backing[0]}×{backing[1]}、"
+            f"背景と違う画素 {drawn:.1%}"
             f"{'' if sized else f' **画面の大きさ {expected[0]}×{expected[1]} でない**'}）"
         )
     else:
-        failures.append("1: the page never sent `first-frame`")
+        drawing.append("1: the page never sent `first-frame` (a frame drawn at the screen's size)")
         lines.append("- 1. 最初の絵の知らせ：**無い**")
+
+    if drawing:
+        known = simulator_metal_bug(crash_folder)
+        if known:
+            lines += [
+                "",
+                "> [!WARNING]",
+                "> シミュレーターの Metal の不具合（SimMetalHost が WebGL の shader の draw で落ちる）のため、描画は"
+                " 実機で見ます（CONTRIBUTING.md の「iPhone で確かめる」）。",
+                f"> クラッシュの報告：{', '.join(known)}。画面は Artifact の simulator.png と simulator-exercised.png。",
+                "",
+            ]
+            for item in drawing:
+                print(f"::warning::{item} (the simulator's Metal bug: seen on a device)", file=sys.stderr)
+        else:
+            failures += drawing
 
     reports = find(events, "report")
     report = reports[-1] if reports else None
@@ -264,32 +338,6 @@ def gpu_crashes(log):
     return [line for line in log.read_text(errors="replace").splitlines() if "gpuProcessExited: reason=Crash" in line]
 
 
-def experiment(path, name, screenshots, log):
-    """A comparison run (ci/sim-smoke.sh, `experiment`): what it saw, for the summary. It never fails."""
-    events = read_events(path)
-    titles = {
-        "control": "WebGL2 で塗るだけの対照のページ（GPUI なし）",
-        "control-draw-arrays": "WebGL2 で uniform block の shader を drawArrays する対照（GPUI なし）",
-        "control-draw-instanced": "WebGL2 で uniform block の shader を drawArraysInstanced する対照（GPUI なし）",
-        "dpr1": "GPUI のページを DPR 1 で",
-    }
-    lines = ["", f"### 比べ：{titles.get(name, name)}", ""]
-    for shot in screenshots:
-        if shot.exists():
-            share, drawn = screenshot_drawn(shot)
-            lines.append(f"- 画面：背景と違う画素 {drawn}（{share:.1%}）{'描けている' if share >= MIN_DRAWN else '**何も描かれていない**'}")
-        else:
-            lines.append("- 画面：**撮れなかった**")
-    crashes = gpu_crashes(log)
-    lines.append(f"- WebKit の GPU の process：{'**落ちた**（' + str(len(crashes)) + ' 回）' if crashes else '落ちなかった'}")
-    shown = ("control", "first-frame", "timeline", "page-error", "web-process-terminated")
-    for event in events:
-        if event.get("event") in shown:
-            lines.append(f"- `{event.get('event')}`：`{json.dumps(event, ensure_ascii=False)[:1500]}`")
-    print("\n".join(lines))
-    return 0
-
-
 def crash_reports(folder):
     """The crash reports the run made (.ips: a JSON header line, then a JSON body), for the summary."""
     reports = sorted(folder.glob("*")) if folder.exists() else []
@@ -334,20 +382,19 @@ def crash_reports(folder):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("events", type=pathlib.Path, nargs="?")
-    parser.add_argument("--wait", choices=["first-frame", "report", "exercise", "timeline", "control"])
+    parser.add_argument("--wait", choices=["first-frame", "report", "exercise", "timeline"])
     parser.add_argument("--timeout", type=float, default=120)
     parser.add_argument("--screenshot", type=pathlib.Path, action="append", default=[])
     parser.add_argument("--log", type=pathlib.Path)
-    parser.add_argument("--experiment")
     parser.add_argument("--crash-reports", type=pathlib.Path)
+    # With a check: the crash reports to tell the simulator's Metal bug by (simulator_metal_bug).
+    parser.add_argument("--crash-folder", type=pathlib.Path)
     args = parser.parse_args()
     if args.crash_reports:
         return crash_reports(args.crash_reports)
-    if args.experiment:
-        return experiment(args.events, args.experiment, args.screenshot, args.log)
     if args.wait:
         return wait(args.events, args.wait, args.timeout)
-    return check(args.events, args.screenshot, args.log)
+    return check(args.events, args.screenshot, args.log, args.crash_folder)
 
 
 if __name__ == "__main__":
