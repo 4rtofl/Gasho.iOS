@@ -43,7 +43,6 @@ final class Adapter: NSObject, WKScriptMessageHandlerWithReply {
                 : values["exercise"] != nil ? "exercise"
                 : values["diagnostics"] != nil ? "diagnostics"
                 : values["timeline"] != nil ? "timeline"
-                : values["control"] != nil ? "control"
                 : "report"
             EventLog.shared.write(name, values)
             return (nil, nil)

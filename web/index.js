@@ -12,13 +12,6 @@
 // screen stays blank or slow (`diagnostics`): the time each step of the start took, the canvas, what WebGPU gave,
 // pixels read back right after GPUI drew, and the console's warnings and errors.
 
-// Under CI, the shell can make the page see a smaller screen scale (-GashoDevicePixelRatio): GPUI sizes its canvas by
-// it, so a blank screen at 3 and a drawn one at 1 points at the GPU memory the simulator gives.
-const forcedRatio = globalThis.gashoShell?.devicePixelRatio;
-if (typeof forcedRatio === "number" && forcedRatio > 0) {
-  Object.defineProperty(globalThis, "devicePixelRatio", { get: () => forcedRatio, configurable: true });
-}
-
 // Under CI in Safari (ci/safari-smoke.py): ?preserve keeps the canvas's drawing buffer after each frame, so it can be
 // read at any time; ?snapshot keeps an image of the canvas at the first frame (gashoPage.canvasImage).
 const query = new URLSearchParams(location.search);

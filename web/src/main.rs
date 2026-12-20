@@ -168,6 +168,8 @@ struct Poc {
     font_error: Option<String>,
     first_frame: Option<FirstFrame>,
     asked_first_frame: bool,
+    /// GPUI ran its first frame (`on_next_frame`).
+    gpui_frame: bool,
     rendered: bool,
     plugin: Result<Vec<PluginPart>, String>,
     plugin_drawn: Option<usize>,
@@ -217,6 +219,7 @@ impl Poc {
             font_error,
             first_frame: None,
             asked_first_frame: false,
+            gpui_frame: false,
             rendered: false,
             plugin,
             plugin_drawn: None,
@@ -228,27 +231,29 @@ impl Poc {
         }
     }
 
-    /// After GPUI's first frame: waits for one drawn at the screen's size, then the shown values.
+    /// After GPUI's first frame (drawn on a 1x1 canvas, before the screen's size is known): what the browser chose to
+    /// draw with and the Keychain round trip, and, apart from them, the wait for a frame drawn at the screen's size.
     fn after_first_frame(&mut self, cx: &mut Context<Self>) {
+        self.gpui_frame = true;
+        self.environment = serde_json::from_str(&bridge::environment()).unwrap_or_default();
+        log::info!("gasho-poc: GPUI's first frame, {:?}", self.environment);
+
         let promise = bridge::first_frame();
         cx.spawn(async move |this, cx| {
             let result = JsFuture::from(promise).await;
             this.update(cx, |this, cx| match result {
-                Ok(times) => this.after_visible_frame(times.as_string().unwrap_or_default(), cx),
+                Ok(times) => {
+                    this.first_frame = serde_json::from_str(&times.as_string().unwrap_or_default()).ok();
+                    // WebGPU's reason and the adapter come in while the page waits.
+                    this.environment = serde_json::from_str(&bridge::environment()).unwrap_or_default();
+                    log::info!("gasho-poc: first frame at the screen's size {:?}", this.first_frame);
+                    cx.notify();
+                }
                 Err(error) => log::error!("gasho-poc: no frame at the screen's size: {}", js_error(&error)),
             })
             .ok();
         })
         .detach();
-        // Keeps frames coming while the page waits for one at the screen's size.
-        cx.notify();
-    }
-
-    /// After the first frame drawn at the screen's size: what the browser chose to draw with, then the Keychain.
-    fn after_visible_frame(&mut self, times: String, cx: &mut Context<Self>) {
-        self.first_frame = serde_json::from_str(&times).ok();
-        self.environment = serde_json::from_str(&bridge::environment()).unwrap_or_default();
-        log::info!("gasho-poc: first frame {:?}, {:?}", self.first_frame, self.environment);
 
         let value = format!("gasho-canary-{}", js_sys::Date::now() as u64);
         self.keychain.wrote = Some(value.clone());
@@ -266,12 +271,15 @@ impl Poc {
             .ok();
         })
         .detach();
+        // Keeps frames coming while the page waits for one at the screen's size.
         cx.notify();
     }
 
-    /// Tells the shell the shown values once the first frame, the plugin's parts and the Keychain are all in.
+    /// Tells the shell the shown values once GPUI's first frame, the plugin's parts (in GPUI's element tree) and the
+    /// Keychain are all in. It does not wait for the frame at the screen's size, which the page tells apart
+    /// (`firstFrame`): on GitHub's runners the simulator cannot draw it (ci/check-events.py).
     fn report_once(&mut self) {
-        if self.reported || self.first_frame.is_none() || self.plugin_drawn.is_none() {
+        if self.reported || !self.gpui_frame || self.plugin_drawn.is_none() {
             return;
         }
         if self.keychain.read.is_none() && self.keychain.error.is_none() {
