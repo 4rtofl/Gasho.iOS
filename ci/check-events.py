@@ -12,6 +12,9 @@ sent it, and what it did with it. This reads that file and checks the completion
   many as the component returned, and as many as plugin/src/lib.rs builds (EXPECTED_PLUGIN_PARTS).
 - 3: the page wrote a value with the Keychain adapter; the shell wrote it to the Keychain (`keychain-set`), read it
   back (`keychain-get`), and the page got that same value back (`report.keychain.read`).
+- Then, launched with `-GashoExercise`, the page hovers over its screen, moves the focus with Tab (the focus rings) and
+  scrolls, with synthetic events (`exercise`); nothing may go wrong while it does (no `page-error`: a panic in the
+  wasm module, such as egpui's clock before ci/patch-egpui.sh, comes back as one).
 
   check-events.py <events.jsonl> [--wait first-frame|report] [--timeout SECONDS]
 
@@ -132,6 +135,20 @@ def check(path):
             f"- 字体の読み込み：{report.get('fontLoadMs')} ms",
         ]
 
+    exercises = find(events, "exercise")
+    if exercises:
+        exercise = exercises[-1].get("exercise") or {}
+        steps = exercise.get("steps") or []
+        ok = steps == ["hover", "focus", "scroll"]
+        if not ok:
+            failures.append(f"exercise: the page did {steps}, not hover, focus and scroll")
+        lines.append(
+            f"- 触る：{'・'.join(steps) or 'なし'}（{exercise.get('ms')} ms）{'' if ok else ' **足りない**'}"
+        )
+    else:
+        failures.append("exercise: the page never said it hovered, moved the focus and scrolled")
+        lines.append("- 触る：**知らせが無い**")
+
     for name in ("navigation-failed", "web-process-terminated", "page-error"):
         for event in find(events, name):
             failures.append(f"{name}: {json.dumps(event, ensure_ascii=False)}")
@@ -146,7 +163,7 @@ def check(path):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("events", type=pathlib.Path)
-    parser.add_argument("--wait", choices=["first-frame", "report"])
+    parser.add_argument("--wait", choices=["first-frame", "report", "exercise"])
     parser.add_argument("--timeout", type=float, default=120)
     args = parser.parse_args()
     if args.wait:

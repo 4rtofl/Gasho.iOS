@@ -5,11 +5,13 @@
 
 # Starts the prototype on an iPhone simulator, waits for the page to tell the shell it drew its first frame, then for the
 # values it shows (the plugin's parts and the Keychain round trip), takes a screenshot and checks what the page said
-# (ci/check-events.py). Fails when the first frame does not come in FIRST_FRAME_TIMEOUT seconds, or a check fails.
+# (ci/check-events.py). With -GashoExercise, the page then hovers, moves the focus with Tab and scrolls by itself, and
+# the screenshot waits for that too. Fails when the first frame does not come in FIRST_FRAME_TIMEOUT seconds, or a check
+# fails.
 #
 #   sim-smoke.sh <GashoCanary.app> <output folder>
 #
-# The output folder gets the screenshot (simulator.png), the shell's events (events.jsonl), its stdout and stderr, the
+# The output folder gets the screenshots (simulator.png, and simulator-exercised.png after the page touched itself), the shell's events (events.jsonl), its stdout and stderr, the
 # simulator's log of the app and of WebKit, and the device it ran on. They are kept as an Artifact.
 set -uo pipefail
 app="$1"
@@ -53,19 +55,25 @@ xcrun simctl spawn "$udid" log stream --style compact --level debug \
 log_pid=$!
 
 xcrun simctl launch --terminate-running-process \
-  --stdout="$out/stdout.log" --stderr="$out/stderr.log" "$udid" "$bundle"
+  --stdout="$out/stdout.log" --stderr="$out/stderr.log" "$udid" "$bundle" -GashoExercise
 
 status=0
 # Condition 1: the screenshot is taken only after the page says it drew its first frame.
 if python3 -I "$here/check-events.py" "$events" --wait first-frame --timeout "$first_frame_timeout"; then
   # Conditions 2 and 3: the page reports once it has drawn the plugin's parts and the Keychain value came back.
   python3 -I "$here/check-events.py" "$events" --wait report --timeout "$report_timeout" || status=1
-  # Let the frame with the reported values reach the screen.
-  sleep 2
+  # Let the frame with the reported values reach the screen. The page waits 4 s after its report before it touches
+  # anything (web/index.js, `exercise`).
+  sleep 1
+  xcrun simctl io "$udid" screenshot "$out/simulator.png" || status=1
+  # Hover, focus rings and scrolling: what calls egpui's clock (ci/patch-egpui.sh) at run time.
+  python3 -I "$here/check-events.py" "$events" --wait exercise --timeout "$report_timeout" || status=1
+  sleep 1
+  xcrun simctl io "$udid" screenshot "$out/simulator-exercised.png" || status=1
 else
   status=1
+  xcrun simctl io "$udid" screenshot "$out/simulator.png" || true
 fi
-xcrun simctl io "$udid" screenshot "$out/simulator.png" || status=1
 
 cp "$events" "$out/events.jsonl" 2>/dev/null || echo "(no events)" > "$out/events.jsonl"
 kill "$log_pid" 2>/dev/null || true
