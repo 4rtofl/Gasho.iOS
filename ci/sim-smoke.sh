@@ -16,7 +16,8 @@
 # written meanwhile (crash-reports/), and the device it ran on. They are kept as an Artifact.
 #
 # Then, to tell the simulator from GPUI when the screen stays blank, two comparisons that never fail the job, in
-# experiments/: a page of plain WebGL2 without GPUI (web/control.html), and GPUI's page with the device pixel ratio set
+# experiments/: pages of plain WebGL2 without GPUI (web/control.html: clears only; web/control-draw.html: a shader with
+# a uniform block, drawn with drawArrays and with drawArraysInstanced), and GPUI's page with the device pixel ratio set
 # to 1 (a canvas a ninth of the size). Each gets its screenshot, events and the GPU process's crashes in the summary.
 set -uo pipefail
 app="$1"
@@ -27,12 +28,13 @@ bundle=io.github.fourrtofl.gasho.canary
 first_frame_timeout="${FIRST_FRAME_TIMEOUT:-180}"
 report_timeout="${REPORT_TIMEOUT:-60}"
 
-# The newest iOS runtime's first iPhone.
-udid=$(xcrun simctl list devices available -j | python3 -I -c '
-import json, sys
+# The newest iOS runtime's first iPhone, or that of the runtime SIM_RUNTIME names (such as 26.4).
+udid=$(xcrun simctl list devices available -j | SIM_RUNTIME="${SIM_RUNTIME:-}" python3 -I -c '
+import json, os, sys
 devices = json.load(sys.stdin)["devices"]
+wanted = os.environ["SIM_RUNTIME"].replace(".", "-")
 for runtime in sorted(devices, reverse=True):
-    if ".iOS-" not in runtime:
+    if ".iOS-" not in runtime or (wanted and not runtime.endswith(f".iOS-{wanted}")):
         continue
     for device in devices[runtime]:
         if device["name"].startswith("iPhone"):
@@ -115,6 +117,8 @@ experiment() {
     --screenshot "$folder/simulator.png" >> "$summary" || true
 }
 experiment control control -GashoPage control.html
+experiment control-draw-arrays control -GashoPage "control-draw.html?mode=arrays"
+experiment control-draw-instanced control -GashoPage "control-draw.html?mode=instanced"
 experiment dpr1 timeline -GashoDevicePixelRatio 1
 
 # The crash reports the run made, WebKit's GPU process's among them.

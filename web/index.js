@@ -183,7 +183,12 @@ function webgpuError() {
   return webgpu?.error ?? null;
 }
 
+// Every message the page meant for the shell, also kept here: in Safari, without the shell, CI reads them through
+// WebDriver (ci/safari-smoke.py).
+globalThis.gashoPage = { messages: [] };
+
 function post(message) {
+  globalThis.gashoPage.messages.push({ at: Math.round(performance.now()), ...message });
   if (!handler) {
     return Promise.reject(new Error("殻がありません（WKWebView の外で開いています）"));
   }

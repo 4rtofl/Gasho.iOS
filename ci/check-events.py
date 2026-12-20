@@ -261,7 +261,12 @@ def gpu_crashes(log):
 def experiment(path, name, screenshots, log):
     """A comparison run (ci/sim-smoke.sh, `experiment`): what it saw, for the summary. It never fails."""
     events = read_events(path)
-    titles = {"control": "WebGL2 だけの対照のページ（GPUI なし）", "dpr1": "GPUI のページを DPR 1 で"}
+    titles = {
+        "control": "WebGL2 で塗るだけの対照のページ（GPUI なし）",
+        "control-draw-arrays": "WebGL2 で uniform block の shader を drawArrays する対照（GPUI なし）",
+        "control-draw-instanced": "WebGL2 で uniform block の shader を drawArraysInstanced する対照（GPUI なし）",
+        "dpr1": "GPUI のページを DPR 1 で",
+    }
     lines = ["", f"### 比べ：{titles.get(name, name)}", ""]
     for shot in screenshots:
         if shot.exists():
@@ -283,6 +288,10 @@ def crash_reports(folder):
     """The crash reports the run made (.ips: a JSON header line, then a JSON body), for the summary."""
     reports = sorted(folder.glob("*")) if folder.exists() else []
     lines = ["", "### クラッシュの報告", ""]
+    names = [report.name for report in reports]
+    for process in ("SimMetalHost", "com.apple.WebKit.GPU"):
+        count = sum(1 for name in names if name.startswith(process))
+        lines.append(f"- {process}：{'**' + str(count) + ' 回落ちた**' if count else '落ちなかった'}")
     if not reports:
         lines.append("- 無い（~/Library/Logs/DiagnosticReports に、この run の報告は書かれなかった）")
     for report in reports:
