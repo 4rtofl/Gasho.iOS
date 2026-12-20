@@ -35,6 +35,8 @@ jobs:
       # hold a comment).
       - run: pipx run reuse==6.3.0 lint
       - run: cargo fmt --all --check
+      # How ci/check-events.py tells the simulator's Metal bug from other crashes.
+      - run: python3 -B -I ci/test_check_events.py
 
   # The page the app bundles: the GPUI module (web), the plugin's component turned into JavaScript (plugin), and the
   # Japanese font (ci/build-web.sh).
