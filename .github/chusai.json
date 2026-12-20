@@ -1,0 +1,5 @@
+{
+  "install": [],
+  "verify": ["pipx run reuse==6.3.0 lint"],
+  "lockfile": null
+}

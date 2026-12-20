@@ -1,0 +1,10 @@
+version = 1
+
+# Files that cannot hold a comment, and .gitignore, which is kept without one.
+[[annotations]]
+path = [
+  "**/*.json",
+  ".gitignore",
+]
+SPDX-FileCopyrightText = "2026 4rtofl"
+SPDX-License-Identifier = "MPL-2.0"
