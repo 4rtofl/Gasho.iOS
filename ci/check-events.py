@@ -131,12 +131,13 @@ def simulator_metal_bug(folder):
     (AppleParavirtGPUMetalIOGPUFamily, decoding argumentEncoderSetValues); the host it restarts then dereferences null
     in its handlers of the simulator's messages (MTLSimApplicationContext::newObjectCommand_DEPRECATED, deleteObject,
     newCommandQueueWithDescriptor, newFunction). WebKit's GPU process aborts on the lost connection
-    (MTLSimulator_encountered_XPC_error). Counted as that bug only when there is a SimMetalHost report with the assert
-    and every SimMetalHost and WebKit GPU report is one of those; any other crash is not.
+    (MTLSimulator_encountered_XPC_error). Counted as that bug only when there is a SimMetalHost report and every
+    SimMetalHost and WebKit GPU report is one of those; any other crash is not. The assert's report may be missing (run
+    50636644202 collected only a null in deleteObject), and so may WebKit's.
     """
     reports = sorted(folder.glob("*.ips")) if folder and folder.exists() else []
     named = []
-    asserted = False
+    host = False
     for report in reports:
         name = report.name
         if not name.startswith(("SimMetalHost", "com.apple.WebKit.GPU")):
@@ -161,14 +162,14 @@ def simulator_metal_bug(folder):
                 "argumentEncoderSetValues" in places or "AppleParavirtGPU" in places
             )
             null = exception.get("type") == "EXC_BAD_ACCESS" and "MTLSimApplicationContext::" in places
-            asserted = asserted or assertion
+            host = True
             known = assertion or null
         else:
             known = "MTLSimulator_encountered_XPC_error" in places
         if not known:
             return []
         named.append(name)
-    return named if asserted else []
+    return named if host else []
 
 
 def check(path, screenshots, log, crash_folder=None):
@@ -248,7 +249,7 @@ def check(path, screenshots, log, crash_folder=None):
                 "",
                 "> [!WARNING]",
                 "> シミュレーターの Metal の不具合（SimMetalHost が WebGL の shader の draw で落ちる）のため、描画は"
-                " 実機で見ます（CONTRIBUTING.md の「iPhone で確かめる」）。",
+                "実機で見ます（CONTRIBUTING.md の「iPhone で確かめる」）。",
                 f"> クラッシュの報告：{', '.join(known)}。画面は Artifact の simulator.png と simulator-exercised.png。",
                 "",
             ]
@@ -274,7 +275,7 @@ def check(path, screenshots, log, crash_folder=None):
         if plugin.get("error"):
             failures.append(f"2: the plugin failed: {plugin['error']}")
         lines.append(
-            f"- 2. プラグインの部品：component が返したのは {returned}、GPUI が描いたのは {drawn}"
+            f"- 2. プラグインの部品：component が返したのは {returned}、GPUI の木に組んだのは {drawn}"
             f"（期待は {EXPECTED_PLUGIN_PARTS}）{'' if ok else ' **違う**'}"
         )
 
@@ -308,7 +309,7 @@ def check(path, screenshots, log, crash_folder=None):
             f"- secure context：{report.get('secureContext')}（navigator.gpu：{report.get('webgpu')}、"
             f"crossOriginIsolated：{report.get('crossOriginIsolated')}）",
             f"- wasm のメモリー：{report.get('wasmMemoryBytes')} B",
-            f"- 字体の読み込み：{report.get('fontLoadMs')} ms",
+            f"- 字体の読み込み：{round(report.get('fontLoadMs') or 0)} ms",
             f"- WebGPU を使わなかったわけ：{report.get('webgpuError') or 'なし'}",
         ]
         console = report.get("console") or []
