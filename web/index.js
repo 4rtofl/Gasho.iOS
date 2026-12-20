@@ -19,6 +19,17 @@ if (typeof forcedRatio === "number" && forcedRatio > 0) {
   Object.defineProperty(globalThis, "devicePixelRatio", { get: () => forcedRatio, configurable: true });
 }
 
+// Under CI in Safari (ci/safari-smoke.py): ?preserve keeps the canvas's drawing buffer after each frame, so it can be
+// read at any time; ?snapshot keeps an image of the canvas at the first frame (gashoPage.canvasImage).
+const query = new URLSearchParams(location.search);
+const snapshot = query.has("snapshot");
+if (query.has("preserve")) {
+  const getContext = HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.getContext = function (kind, attributes) {
+    return getContext.call(this, kind, kind === "webgl2" ? { ...attributes, preserveDrawingBuffer: true } : attributes);
+  };
+}
+
 const status = document.getElementById("status");
 const handler = globalThis.webkit?.messageHandlers?.gasho;
 
@@ -90,6 +101,63 @@ globalThis.requestAnimationFrame = (callback) =>
     }
   });
 
+// How much of the canvas GPUI just drew differs from its ground (its most common color), read back through a 2D canvas
+// at half the size: works for WebGL2 and WebGPU alike, right after the frame, before the browser clears it. The box is
+// where those pixels are, in fractions of the canvas.
+function drawnPart(canvas) {
+  if (canvas.width < 2 || canvas.height < 2) {
+    return { share: 0 };
+  }
+  try {
+    const width = Math.max(1, Math.floor(canvas.width / 2));
+    const height = Math.max(1, Math.floor(canvas.height / 2));
+    const copy = new OffscreenCanvas(width, height);
+    const context = copy.getContext("2d", { willReadFrequently: true });
+    context.drawImage(canvas, 0, 0, width, height);
+    const data = context.getImageData(0, 0, width, height).data;
+    const counts = new Map();
+    for (let index = 0; index < data.length; index += 4 * 7) {
+      const key = (data[index] << 16) | (data[index + 1] << 8) | data[index + 2];
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    let ground = 0;
+    let most = -1;
+    for (const [key, count] of counts) {
+      if (count > most) {
+        most = count;
+        ground = key;
+      }
+    }
+    const [r, g, b] = [(ground >> 16) & 255, (ground >> 8) & 255, ground & 255];
+    let drawn = 0;
+    let left = width;
+    let top = height;
+    let right = -1;
+    let bottom = -1;
+    for (let y = 0; y < height; y += 1) {
+      for (let x = 0; x < width; x += 1) {
+        const index = (y * width + x) * 4;
+        if (Math.max(Math.abs(data[index] - r), Math.abs(data[index + 1] - g), Math.abs(data[index + 2] - b)) > 24) {
+          drawn += 1;
+          left = Math.min(left, x);
+          right = Math.max(right, x);
+          top = Math.min(top, y);
+          bottom = Math.max(bottom, y);
+        }
+      }
+    }
+    const round = (value) => Math.round(value * 1000) / 1000;
+    return {
+      share: round(drawn / (width * height)),
+      pixels: drawn,
+      ground: [r, g, b, data[3]],
+      box: drawn ? [round(left / width), round(top / height), round((right + 1) / width), round((bottom + 1) / height)] : null,
+    };
+  } catch (error) {
+    return { share: 0, error: `${error?.message ?? error}` };
+  }
+}
+
 function canvasState() {
   const canvas = document.querySelector("canvas");
   if (!canvas) {
@@ -101,6 +169,7 @@ function canvasState() {
     backing: [canvas.width, canvas.height],
     devicePixelRatio: globalThis.devicePixelRatio,
     viewport: [globalThis.innerWidth, globalThis.innerHeight],
+    drawn: drawnPart(canvas),
   };
   const gl = canvas.getContext("webgl2");
   if (gl) {
@@ -149,6 +218,7 @@ function sampleTimeline() {
         drawingBuffer: state.drawingBuffer,
         lost: state.contextLost,
         middle: state.samples?.[0]?.rgba,
+        drawn: state.drawn?.share,
       });
     });
     if (performance.now() - started >= 12000) {
@@ -266,8 +336,8 @@ globalThis.gashoPoc = {
   },
 
   // Called after GPUI's first frame, which it draws on a 1x1 canvas before it has the screen's size. Resolves once a
-  // frame is drawn at the screen's size: the canvas's backing is its CSS size times the device pixel ratio, and the
-  // pixel in its middle, read right after GPUI's animation frame, is not empty.
+  // frame is drawn at the screen's size: the canvas's backing is its CSS size times the device pixel ratio, and more
+  // than 0.5 % of it, read back right after GPUI's animation frame, differs from its ground.
   firstFrame() {
     const launchedAt = globalThis.gashoShell?.launchedAtMs;
     mark("gpui-first-frame");
@@ -279,7 +349,8 @@ globalThis.gashoPoc = {
         const sized =
           canvas.backing?.[0] > 1 &&
           canvas.backing.every((side, index) => Math.abs(side - Math.round(css[index] * ratio)) <= 2);
-        const drawn = canvas.samples?.some((sample) => sample.rgba[3] > 0);
+        // GPUI's screen, not its ground alone (ci/check-events.py, MIN_CANVAS_DRAWN).
+        const drawn = (canvas.drawn?.share ?? 0) >= 0.005;
         if (!sized || !drawn || canvas.contextLost) {
           afterFrame.push(check);
           return;
@@ -291,6 +362,10 @@ globalThis.gashoPoc = {
           sinceNavigationMs: Math.round(performance.now()),
         };
         post({ type: "firstFrame", ...times, marks, canvas }).catch(() => {});
+        if (snapshot) {
+          // For CI in Safari (ci/safari-smoke.py): the canvas itself, to compare with the screenshot.
+          globalThis.gashoPage.canvasImage = document.querySelector("canvas")?.toDataURL("image/png") ?? null;
+        }
         document.querySelector("canvas")?.addEventListener("webglcontextlost", () => {
           showError(new Error("WebGL のコンテキストを失いました"));
         });
