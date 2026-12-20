@@ -7,8 +7,9 @@
 The shell (app/Sources/EventLog.swift) writes one JSON object a line to Documents/events.jsonl: each message the page
 sent it, and what it did with it. This reads that file and checks the completion conditions that CI can see:
 
-- 1: the page told the shell it drew its first frame (`first-frame`). sim-smoke.sh waits for it (after the report)
-  before the screenshot. The frame counts only when it was drawn at the screen's size: the canvas's backing is its CSS size times the device
+- 1: the page told the shell GPUI opened its window and asked for its first frame (`gpui-frame`); sim-smoke.sh waits
+  for it before the screenshot, and fails when it does not come. Then the page tells the shell when a frame is drawn
+  at the screen's size (`first-frame`), which is part of what is drawn (below). The frame counts only when it was drawn at the screen's size: the canvas's backing is its CSS size times the device
   pixel ratio (`first-frame.canvas`), not the 1x1 GPUI starts with, the context is not lost, and more than
   MIN_CANVAS_DRAWN of the canvas, read back right after the frame, differs from its ground (not the ground alone).
 - 2: the page built the tree of parts the plugin's component returned into GPUI's element tree, and said how many
@@ -28,7 +29,7 @@ What is drawn (condition 1, the screenshots, the GPU process) fails the check, e
 the drawing is seen on a device instead (CONTRIBUTING.md, "iPhone で確かめる"). The plugin's tree, the Keychain and the
 touches fail the check either way.
 
-  check-events.py <events.jsonl> [--wait first-frame|report|exercise|timeline] [--timeout SECONDS]
+  check-events.py <events.jsonl> [--wait gpui-frame|first-frame|report|exercise|timeline] [--timeout SECONDS]
                   [--screenshot PNG]... [--log simulator.log] [--crash-folder FOLDER]
   check-events.py --crash-reports FOLDER
 
@@ -196,6 +197,17 @@ def check(path, screenshots, log, crash_folder=None):
         drawing.append(f"WebKit's GPU process crashed: {crashes[0].strip()}")
         lines.append(f"- **WebKit の GPU の process が落ちた**（{len(crashes)} 回）")
 
+    gpui_frames = find(events, "gpui-frame")
+    if gpui_frames:
+        frame = gpui_frames[0].get("gpuiFrame") or {}
+        lines.append(
+            f"- 1. GPUI の窓と最初の描画の知らせ：あり（アプリの起動から {frame.get('sinceLaunchMs')} ms、"
+            f"ページの読み込みから {frame.get('sinceNavigationMs')} ms）"
+        )
+    else:
+        failures.append("1: the page never said GPUI opened its window and asked for its first frame (`gpui-frame`)")
+        lines.append("- 1. GPUI の窓と最初の描画の知らせ：**無い**")
+
     first_frames = find(events, "first-frame")
     if first_frames:
         frame = first_frames[0]
@@ -213,14 +225,14 @@ def check(path, screenshots, log, crash_folder=None):
         if drawn < MIN_CANVAS_DRAWN:
             drawing.append(f"1: only {drawn:.2%} of the canvas differs from its ground at the first frame")
         lines.append(
-            f"- 1. 最初の絵の知らせ：あり（アプリの起動から {frame.get('sinceLaunchMs')} ms、"
+            f"- 画面の大きさで描いた最初の絵：あり（アプリの起動から {frame.get('sinceLaunchMs')} ms、"
             f"ページの読み込みから {frame.get('sinceNavigationMs')} ms、canvas {backing[0]}×{backing[1]}、"
             f"背景と違う画素 {drawn:.1%}"
             f"{'' if sized else f' **画面の大きさ {expected[0]}×{expected[1]} でない**'}）"
         )
     else:
         drawing.append("1: the page never sent `first-frame` (a frame drawn at the screen's size)")
-        lines.append("- 1. 最初の絵の知らせ：**無い**")
+        lines.append("- 画面の大きさで描いた最初の絵：**無い**")
 
     lost = [event for event in find(events, "diagnostics") if (event.get("diagnostics") or {}).get("when") == "context-lost"]
     if lost:
@@ -387,7 +399,7 @@ def crash_reports(folder):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("events", type=pathlib.Path, nargs="?")
-    parser.add_argument("--wait", choices=["first-frame", "report", "exercise", "timeline"])
+    parser.add_argument("--wait", choices=["gpui-frame", "first-frame", "report", "exercise", "timeline"])
     parser.add_argument("--timeout", type=float, default=120)
     parser.add_argument("--screenshot", type=pathlib.Path, action="append", default=[])
     parser.add_argument("--log", type=pathlib.Path)

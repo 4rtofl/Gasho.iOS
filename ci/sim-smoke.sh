@@ -3,11 +3,12 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-# Starts the prototype on an iPhone simulator, waits for the values the page shows (the plugin's parts and the Keychain
-# round trip), then for its first frame drawn at the screen's size, takes a screenshot and checks what the page said
+# Starts the prototype on an iPhone simulator, waits for the page to say GPUI opened its window and asked for its first
+# frame, then for the values it shows (the plugin's parts and the Keychain round trip) and a frame drawn at the
+# screen's size, takes a screenshot and checks what the page said
 # (ci/check-events.py). With -GashoExercise, the page then hovers, moves the focus with Tab and scrolls by itself, and
-# the screenshot waits for that too. Fails when the report does not come in FIRST_FRAME_TIMEOUT seconds, or a check
-# fails.
+# the screenshot waits for that too. Fails when GPUI's first frame does not come in FIRST_FRAME_TIMEOUT seconds, or a
+# check fails.
 #
 #   sim-smoke.sh <GashoCanary.app> <output folder>
 #
@@ -16,7 +17,7 @@
 # written meanwhile (crash-reports/), and the device it ran on. They are kept as an Artifact.
 #
 # On GitHub's runners the simulator's Metal host crashes on WebGL's draws, so the screen stays blank; check-events.py
-# then warns that the drawing is to be seen on a device (and in Safari: ci/safari-smoke.py) rather than failing, but
+# then warns that the drawing is to be seen on a device rather than failing, but
 # only when the crash reports show that bug.
 set -uo pipefail
 app="$1"
@@ -65,10 +66,12 @@ xcrun simctl launch --terminate-running-process \
   --stdout="$out/stdout.log" --stderr="$out/stderr.log" "$udid" "$bundle" -GashoExercise
 
 status=0
-# Conditions 2 and 3: the page reports once GPUI has run its first frame, built the plugin's parts into its tree and the
-# Keychain value came back. It does not wait for a frame on the screen: on GitHub's runners the simulator's Metal host
-# crashes on WebGL's draws (check-events.py, simulator_metal_bug), and condition 1 says what was drawn.
-if python3 -I "$here/check-events.py" "$events" --wait report --timeout "$first_frame_timeout"; then
+# Condition 1: the screenshot is taken only after the page says GPUI opened its window and asked for its first frame.
+# Conditions 2 and 3: then the page reports once the plugin's parts are in GPUI's tree and the Keychain value came
+# back. Neither waits for a frame on the screen: on GitHub's runners the simulator's Metal host crashes on WebGL's
+# draws (check-events.py, simulator_metal_bug).
+if python3 -I "$here/check-events.py" "$events" --wait gpui-frame --timeout "$first_frame_timeout"; then
+  python3 -I "$here/check-events.py" "$events" --wait report --timeout "$report_timeout" || status=1
   # Condition 1: a frame drawn at the screen's size, if it comes; then the screenshot.
   python3 -I "$here/check-events.py" "$events" --wait first-frame --timeout 15 || true
   sleep 1
