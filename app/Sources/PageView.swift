@@ -21,7 +21,8 @@ struct PageView: UIViewRepresentable {
 /// Owns the web view, and pushes the app's memory to the page once a second.
 @MainActor
 final class Page: NSObject, WKNavigationDelegate {
-    static let start = URL(string: "gasho://app/index.html")!
+    /// The page to open: index.html, or under CI the control page (-GashoPage control.html: ci/sim-smoke.sh).
+    static let start = URL(string: "gasho://app/\(UserDefaults.standard.string(forKey: "GashoPage") ?? "index.html")")!
 
     let webView: WKWebView
     private var memoryTimer: Timer?
@@ -33,9 +34,11 @@ final class Page: NSObject, WKNavigationDelegate {
         // What the page is given before its scripts run: when the app's process started, for the time to the first
         // frame, the app's memory (filled in by the timer), and whether to touch its own screen once it has reported
         // (CI launches the app with -GashoExercise: ci/sim-smoke.sh).
+        // Under CI, -GashoDevicePixelRatio makes the page see a smaller screen scale (web/index.js).
         let exercise = ProcessInfo.processInfo.arguments.contains("-GashoExercise")
+        let ratio = UserDefaults.standard.double(forKey: "GashoDevicePixelRatio")
         content.addUserScript(WKUserScript(
-            source: "globalThis.gashoShell = { launchedAtMs: \(Launch.processStartMs), memory: \"\", exercise: \(exercise) };",
+            source: "globalThis.gashoShell = { launchedAtMs: \(Launch.processStartMs), memory: \"\", exercise: \(exercise), devicePixelRatio: \(ratio > 0 ? String(ratio) : "null") };",
             injectionTime: .atDocumentStart,
             forMainFrameOnly: true,
             in: .page

@@ -11,8 +11,13 @@
 #
 #   sim-smoke.sh <GashoCanary.app> <output folder>
 #
-# The output folder gets the screenshots (simulator.png, and simulator-exercised.png after the page touched itself), the shell's events (events.jsonl), its stdout and stderr, the
-# simulator's log of the app and of WebKit, and the device it ran on. They are kept as an Artifact.
+# The output folder gets the screenshots (simulator.png, and simulator-exercised.png after the page touched itself), the
+# shell's events (events.jsonl), its stdout and stderr, the simulator's log of the app and of WebKit, the crash reports
+# written meanwhile (crash-reports/), and the device it ran on. They are kept as an Artifact.
+#
+# Then, to tell the simulator from GPUI when the screen stays blank, two comparisons that never fail the job, in
+# experiments/: a page of plain WebGL2 without GPUI (web/control.html), and GPUI's page with the device pixel ratio set
+# to 1 (a canvas a ninth of the size). Each gets its screenshot, events and the GPU process's crashes in the summary.
 set -uo pipefail
 app="$1"
 mkdir -p "$2"
@@ -37,6 +42,8 @@ sys.exit(1)
 ') || { echo "::error::No iPhone simulator is available"; exit 1; }
 xcrun simctl boot "$udid" 2>/dev/null || true
 xcrun simctl bootstatus "$udid" -b
+# Crash reports newer than this are the run's (the simulator's processes write theirs on the Mac's side).
+touch "$out/.started"
 {
   xcrun simctl list devices | grep "$udid"
   xcrun simctl list runtimes | grep -i ios
@@ -75,6 +82,8 @@ else
   xcrun simctl io "$udid" screenshot "$out/simulator.png" || true
 fi
 
+# The page's timeline of the canvas, 12 s after the first frame (web/index.js, `sampleTimeline`): only a clue.
+python3 -I "$here/check-events.py" "$events" --wait timeline --timeout 20 || true
 cp "$events" "$out/events.jsonl" 2>/dev/null || echo "(no events)" > "$out/events.jsonl"
 kill "$log_pid" 2>/dev/null || true
 
@@ -83,4 +92,34 @@ python3 -I "$here/check-events.py" "$out/events.jsonl" --log "$out/simulator.log
   --screenshot "$out/simulator.png" --screenshot "$out/simulator-exercised.png" >> "$summary" || status=1
 
 xcrun simctl terminate "$udid" "$bundle" 2>/dev/null || true
+
+# Runs the app once more with the given arguments, waits for the event, and keeps what it saw in experiments/<name>.
+experiment() {
+  local name="$1" wait_for="$2"
+  shift 2
+  local folder="$out/experiments/$name"
+  mkdir -p "$folder"
+  rm -f "$events"
+  xcrun simctl spawn "$udid" log stream --style compact --level default \
+    --predicate 'process == "GashoCanary" OR process CONTAINS "WebContent" OR process CONTAINS "GPU"' \
+    > "$folder/simulator.log" 2>&1 &
+  local pid=$!
+  xcrun simctl launch --terminate-running-process "$udid" "$bundle" "$@" > /dev/null
+  python3 -I "$here/check-events.py" "$events" --wait "$wait_for" --timeout 60 || true
+  sleep 1
+  xcrun simctl io "$udid" screenshot "$folder/simulator.png" || true
+  cp "$events" "$folder/events.jsonl" 2>/dev/null || echo "(no events)" > "$folder/events.jsonl"
+  kill "$pid" 2>/dev/null || true
+  xcrun simctl terminate "$udid" "$bundle" 2>/dev/null || true
+  python3 -I "$here/check-events.py" "$folder/events.jsonl" --experiment "$name" --log "$folder/simulator.log" \
+    --screenshot "$folder/simulator.png" >> "$summary" || true
+}
+experiment control control -GashoPage control.html
+experiment dpr1 timeline -GashoDevicePixelRatio 1
+
+# The crash reports the run made, WebKit's GPU process's among them.
+mkdir -p "$out/crash-reports"
+find "$HOME/Library/Logs/DiagnosticReports" -type f -newer "$out/.started" \( -name '*.ips' -o -name '*.crash' \) \
+  -exec cp {} "$out/crash-reports/" \; 2>/dev/null || true
+python3 -I "$here/check-events.py" --crash-reports "$out/crash-reports" >> "$summary" || true
 exit $status

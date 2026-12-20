@@ -131,11 +131,10 @@ def check(path, screenshots, log):
             f"{'' if ok else ' **何も描かれていない**'}"
         )
 
-    if log is not None and log.exists():
-        crashes = [line for line in log.read_text(errors="replace").splitlines() if "gpuProcessExited: reason=Crash" in line]
-        if crashes:
-            failures.append(f"WebKit's GPU process crashed: {crashes[0].strip()}")
-            lines.append(f"- **WebKit の GPU の process が落ちた**（{len(crashes)} 回）")
+    crashes = gpu_crashes(log)
+    if crashes:
+        failures.append(f"WebKit's GPU process crashed: {crashes[0].strip()}")
+        lines.append(f"- **WebKit の GPU の process が落ちた**（{len(crashes)} 回）")
 
     first_frames = find(events, "first-frame")
     if first_frames:
@@ -233,6 +232,7 @@ def check(path, screenshots, log):
 
     loaded = find(events, "page-loaded")
     diagnostics = [event.get("diagnostics") or {} for event in find(events, "diagnostics")]
+    diagnostics += [{"timeline": event.get("timeline")} for event in find(events, "timeline")]
     if loaded or diagnostics:
         lines += ["", "<details><summary>手がかり（diagnostics）</summary>", "", "```json"]
         if loaded:
@@ -252,14 +252,84 @@ def check(path, screenshots, log):
     return 1 if failures else 0
 
 
+def gpu_crashes(log):
+    if log is None or not log.exists():
+        return []
+    return [line for line in log.read_text(errors="replace").splitlines() if "gpuProcessExited: reason=Crash" in line]
+
+
+def experiment(path, name, screenshots, log):
+    """A comparison run (ci/sim-smoke.sh, `experiment`): what it saw, for the summary. It never fails."""
+    events = read_events(path)
+    titles = {"control": "WebGL2 だけの対照のページ（GPUI なし）", "dpr1": "GPUI のページを DPR 1 で"}
+    lines = ["", f"### 比べ：{titles.get(name, name)}", ""]
+    for shot in screenshots:
+        if shot.exists():
+            share, drawn = screenshot_drawn(shot)
+            lines.append(f"- 画面：背景と違う画素 {drawn}（{share:.1%}）{'描けている' if share >= MIN_DRAWN else '**何も描かれていない**'}")
+        else:
+            lines.append("- 画面：**撮れなかった**")
+    crashes = gpu_crashes(log)
+    lines.append(f"- WebKit の GPU の process：{'**落ちた**（' + str(len(crashes)) + ' 回）' if crashes else '落ちなかった'}")
+    shown = ("control", "first-frame", "timeline", "page-error", "web-process-terminated")
+    for event in events:
+        if event.get("event") in shown:
+            lines.append(f"- `{event.get('event')}`：`{json.dumps(event, ensure_ascii=False)[:1500]}`")
+    print("\n".join(lines))
+    return 0
+
+
+def crash_reports(folder):
+    """The crash reports the run made (.ips: a JSON header line, then a JSON body), for the summary."""
+    reports = sorted(folder.glob("*")) if folder.exists() else []
+    lines = ["", "### クラッシュの報告", ""]
+    if not reports:
+        lines.append("- 無い（~/Library/Logs/DiagnosticReports に、この run の報告は書かれなかった）")
+    for report in reports:
+        text = report.read_text(errors="replace")
+        header, _, body = text.partition("\n")
+        try:
+            body = json.loads(body)
+        except ValueError:
+            lines.append(f"- {report.name}（読めない）")
+            continue
+        exception = body.get("exception") or {}
+        termination = body.get("termination") or {}
+        threads = body.get("threads") or []
+        faulting = body.get("faultingThread")
+        images = body.get("usedImages") or []
+        frames = []
+        if isinstance(faulting, int) and faulting < len(threads):
+            for frame in (threads[faulting].get("frames") or [])[:12]:
+                image = images[frame.get("imageIndex", -1)] if 0 <= frame.get("imageIndex", -1) < len(images) else {}
+                frames.append(f"{image.get('name', '?')} {frame.get('symbol', hex(frame.get('imageOffset', 0)))}")
+        lines += [
+            f"- {report.name}：{body.get('procName')}、{exception.get('type')} {exception.get('signal') or ''}"
+            f" {exception.get('subtype') or ''}、termination {termination.get('indicator') or termination.get('code')}",
+            "",
+            "  ```",
+            *[f"  {frame}" for frame in frames],
+            *(f"  {line}" for line in (body.get("asi") or {}).get("libsystem_c.dylib", [])[:3]),
+            "  ```",
+        ]
+    print("\n".join(lines))
+    return 0
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("events", type=pathlib.Path)
+    parser.add_argument("events", type=pathlib.Path, nargs="?")
     parser.add_argument("--wait", choices=["first-frame", "report", "exercise", "timeline", "control"])
     parser.add_argument("--timeout", type=float, default=120)
     parser.add_argument("--screenshot", type=pathlib.Path, action="append", default=[])
     parser.add_argument("--log", type=pathlib.Path)
+    parser.add_argument("--experiment")
+    parser.add_argument("--crash-reports", type=pathlib.Path)
     args = parser.parse_args()
+    if args.crash_reports:
+        return crash_reports(args.crash_reports)
+    if args.experiment:
+        return experiment(args.events, args.experiment, args.screenshot, args.log)
     if args.wait:
         return wait(args.events, args.wait, args.timeout)
     return check(args.events, args.screenshot, args.log)

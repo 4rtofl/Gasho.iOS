@@ -49,9 +49,10 @@ mod bridge {
         #[wasm_bindgen(js_namespace = gashoPoc)]
         pub fn environment() -> String;
 
-        /// Tells the shell the first frame is drawn; returns the times as JSON: [`super::FirstFrame`].
+        /// Waits for the first frame drawn at the screen's size (the canvas starts at 1x1), tells the shell, and
+        /// resolves to the times as JSON: [`super::FirstFrame`].
         #[wasm_bindgen(js_namespace = gashoPoc, js_name = firstFrame)]
-        pub fn first_frame() -> String;
+        pub fn first_frame() -> js_sys::Promise;
 
         /// The parts the plugin's component returned, as JSON: a list of [`super::PluginPart`].
         #[wasm_bindgen(js_namespace = gashoPoc, js_name = pluginParts, catch)]
@@ -227,9 +228,25 @@ impl Poc {
         }
     }
 
-    /// After the first frame: what the browser chose to draw with, then the Keychain round trip.
+    /// After GPUI's first frame: waits for one drawn at the screen's size, then the shown values.
     fn after_first_frame(&mut self, cx: &mut Context<Self>) {
-        self.first_frame = serde_json::from_str(&bridge::first_frame()).ok();
+        let promise = bridge::first_frame();
+        cx.spawn(async move |this, cx| {
+            let result = JsFuture::from(promise).await;
+            this.update(cx, |this, cx| match result {
+                Ok(times) => this.after_visible_frame(times.as_string().unwrap_or_default(), cx),
+                Err(error) => log::error!("gasho-poc: no frame at the screen's size: {}", js_error(&error)),
+            })
+            .ok();
+        })
+        .detach();
+        // Keeps frames coming while the page waits for one at the screen's size.
+        cx.notify();
+    }
+
+    /// After the first frame drawn at the screen's size: what the browser chose to draw with, then the Keychain.
+    fn after_visible_frame(&mut self, times: String, cx: &mut Context<Self>) {
+        self.first_frame = serde_json::from_str(&times).ok();
         self.environment = serde_json::from_str(&bridge::environment()).unwrap_or_default();
         log::info!("gasho-poc: first frame {:?}, {:?}", self.first_frame, self.environment);
 

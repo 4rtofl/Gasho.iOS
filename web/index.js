@@ -12,6 +12,13 @@
 // screen stays blank or slow (`diagnostics`): the time each step of the start took, the canvas, what WebGPU gave,
 // pixels read back right after GPUI drew, and the console's warnings and errors.
 
+// Under CI, the shell can make the page see a smaller screen scale (-GashoDevicePixelRatio): GPUI sizes its canvas by
+// it, so a blank screen at 3 and a drawn one at 1 points at the GPU memory the simulator gives.
+const forcedRatio = globalThis.gashoShell?.devicePixelRatio;
+if (typeof forcedRatio === "number" && forcedRatio > 0) {
+  Object.defineProperty(globalThis, "devicePixelRatio", { get: () => forcedRatio, configurable: true });
+}
+
 const status = document.getElementById("status");
 const handler = globalThis.webkit?.messageHandlers?.gasho;
 
@@ -128,6 +135,29 @@ function canvasState() {
   return state;
 }
 
+// For 12 s after the first frame, every 500 ms, right after a frame: the canvas's size, whether the context is lost,
+// and the pixel in the middle. Sent once at the end (`timeline`).
+function sampleTimeline() {
+  const started = performance.now();
+  const timeline = [];
+  const timer = setInterval(() => {
+    afterFrame.push(() => {
+      const state = canvasState();
+      timeline.push({
+        ms: Math.round(performance.now() - started),
+        backing: state.backing,
+        drawingBuffer: state.drawingBuffer,
+        lost: state.contextLost,
+        middle: state.samples?.[0]?.rgba,
+      });
+    });
+    if (performance.now() - started >= 12000) {
+      clearInterval(timer);
+      post({ type: "report", values: { timeline, console: [...consoleLines] } }).catch(() => {});
+    }
+  }, 500);
+}
+
 function diagnostics(when) {
   return {
     when,
@@ -230,21 +260,41 @@ globalThis.gashoPoc = {
     });
   },
 
+  // Called after GPUI's first frame, which it draws on a 1x1 canvas before it has the screen's size. Resolves once a
+  // frame is drawn at the screen's size: the canvas's backing is its CSS size times the device pixel ratio, and the
+  // pixel in its middle, read right after GPUI's animation frame, is not empty.
   firstFrame() {
-    status?.remove();
-    mark("first-frame");
     const launchedAt = globalThis.gashoShell?.launchedAtMs;
-    const times = {
-      sinceLaunchMs: typeof launchedAt === "number" ? Math.round(Date.now() - launchedAt) : null,
-      sinceNavigationMs: Math.round(performance.now()),
-    };
-    post({ type: "firstFrame", ...times, marks }).catch(() => {});
-    const canvas = document.querySelector("canvas");
-    canvas?.addEventListener("webglcontextlost", () => showError(new Error("WebGL のコンテキストを失いました")));
-    // Right after the frame main.rs draws next (it notifies the view), and again a few seconds on.
-    afterFrame.push(() => post({ type: "report", values: { diagnostics: diagnostics("after-first-frame") } }));
-    setTimeout(() => post({ type: "report", values: { diagnostics: diagnostics("5s-later") } }), 5000);
-    return JSON.stringify(times);
+    mark("gpui-first-frame");
+    return new Promise((resolve) => {
+      const check = () => {
+        const canvas = canvasState();
+        const css = canvas.css ?? [0, 0];
+        const ratio = canvas.devicePixelRatio ?? 1;
+        const sized =
+          canvas.backing?.[0] > 1 &&
+          canvas.backing.every((side, index) => Math.abs(side - Math.round(css[index] * ratio)) <= 2);
+        const drawn = canvas.samples?.some((sample) => sample.rgba[3] > 0);
+        if (!sized || !drawn || canvas.contextLost) {
+          afterFrame.push(check);
+          return;
+        }
+        status?.remove();
+        mark("first-frame");
+        const times = {
+          sinceLaunchMs: typeof launchedAt === "number" ? Math.round(Date.now() - launchedAt) : null,
+          sinceNavigationMs: Math.round(performance.now()),
+        };
+        post({ type: "firstFrame", ...times, marks, canvas }).catch(() => {});
+        document.querySelector("canvas")?.addEventListener("webglcontextlost", () => {
+          showError(new Error("WebGL のコンテキストを失いました"));
+        });
+        post({ type: "report", values: { diagnostics: diagnostics("first-frame") } }).catch(() => {});
+        sampleTimeline();
+        resolve(JSON.stringify(times));
+      };
+      afterFrame.push(check);
+    });
   },
 
   pluginParts() {
