@@ -79,7 +79,8 @@ cp "$events" "$out/events.jsonl" 2>/dev/null || echo "(no events)" > "$out/event
 kill "$log_pid" 2>/dev/null || true
 
 summary="${GITHUB_STEP_SUMMARY:-/dev/stdout}"
-python3 -I "$here/check-events.py" "$out/events.jsonl" >> "$summary" || status=1
+python3 -I "$here/check-events.py" "$out/events.jsonl" --log "$out/simulator.log" \
+  --screenshot "$out/simulator.png" --screenshot "$out/simulator-exercised.png" >> "$summary" || status=1
 
 xcrun simctl terminate "$udid" "$bundle" 2>/dev/null || true
 exit $status

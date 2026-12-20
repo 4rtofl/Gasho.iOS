@@ -16,16 +16,25 @@ sent it, and what it did with it. This reads that file and checks the completion
   scrolls, with synthetic events (`exercise`); nothing may go wrong while it does (no `page-error`: a panic in the
   wasm module, such as egpui's clock before ci/patch-egpui.sh, comes back as one).
 
-  check-events.py <events.jsonl> [--wait first-frame|report] [--timeout SECONDS]
+It also checks what the events cannot tell: that the screenshots show a drawn screen, not a blank one (--screenshot,
+read with macOS's sips), and that WebKit's GPU process did not crash (--log, the simulator's log), which leaves the
+canvas blank while the page goes on.
+
+  check-events.py <events.jsonl> [--wait first-frame|report|exercise] [--timeout SECONDS]
+                  [--screenshot PNG]... [--log simulator.log]
 
 With --wait, it waits (up to --timeout) for an event of that name and fails if none comes; without it, it checks the
 conditions and prints a Markdown summary of what it saw. It exits 1 when a check fails.
 """
 
 import argparse
+import collections
 import json
 import pathlib
+import struct
+import subprocess
 import sys
+import tempfile
 import time
 
 # The parts the component returns (plugin/src/lib.rs, `render`): a heading, two lines of text, a row and its three
@@ -49,6 +58,40 @@ def read_events(path):
     return events
 
 
+# Below the status bar, the share of pixels that differ from the most common one (the screen's ground). A blank
+# canvas, as when WebKit's GPU process crashed, has none (run 50627058638: 0); the prototype's screen, with its text,
+# icons and borders, has far more than this.
+MIN_DRAWN = 0.01
+
+
+def screenshot_drawn(path):
+    """The share of drawn pixels below the status bar, in the screenshot scaled to 400 px high (sips, as BMP)."""
+    with tempfile.TemporaryDirectory() as folder:
+        bmp = pathlib.Path(folder) / "shot.bmp"
+        subprocess.run(
+            ["sips", "-s", "format", "bmp", "-Z", "400", str(path), "--out", str(bmp)],
+            check=True,
+            capture_output=True,
+        )
+        data = bmp.read_bytes()
+    offset = struct.unpack_from("<I", data, 10)[0]
+    width, height = struct.unpack_from("<ii", data, 18)
+    step = struct.unpack_from("<H", data, 28)[0] // 8
+    stride = (width * step + 3) & ~3
+    rows = abs(height)
+    pixels = []
+    # Rows are stored bottom up when the height is positive. The status bar is the top 200 of 2622 px: skip a tenth.
+    for row in range(rows):
+        top_down = rows - 1 - row if height > 0 else row
+        if top_down < rows // 10:
+            continue
+        start = offset + row * stride
+        pixels += [tuple(data[start + x * step : start + x * step + 3]) for x in range(width)]
+    ground = collections.Counter(pixels).most_common(1)[0][0] if pixels else (0, 0, 0)
+    drawn = sum(1 for pixel in pixels if max(abs(a - b) for a, b in zip(pixel, ground)) > 24)
+    return drawn / max(len(pixels), 1), drawn
+
+
 def find(events, name):
     return [event for event in events if event.get("event") == name]
 
@@ -65,10 +108,32 @@ def wait(path, name, timeout):
     return 1
 
 
-def check(path):
+def check(path, screenshots, log):
     events = read_events(path)
     failures = []
     lines = ["## シミュレーターで確かめたこと", ""]
+
+    for shot in screenshots:
+        if not shot.exists():
+            failures.append(f"{shot.name}: no screenshot")
+            lines.append(f"- 画面 {shot.name}：**無い**")
+            continue
+        share, drawn = screenshot_drawn(shot)
+        ok = share >= MIN_DRAWN
+        if not ok:
+            failures.append(
+                f"{shot.name}: {drawn} pixels ({share:.2%}) below the status bar differ from the ground; the screen is blank"
+            )
+        lines.append(
+            f"- 画面 {shot.name}：背景と違う画素 {drawn}（{share:.1%}。{MIN_DRAWN:.0%} 以上で描けている）"
+            f"{'' if ok else ' **何も描かれていない**'}"
+        )
+
+    if log is not None and log.exists():
+        crashes = [line for line in log.read_text(errors="replace").splitlines() if "gpuProcessExited: reason=Crash" in line]
+        if crashes:
+            failures.append(f"WebKit's GPU process crashed: {crashes[0].strip()}")
+            lines.append(f"- **WebKit の GPU の process が落ちた**（{len(crashes)} 回）")
 
     first_frames = find(events, "first-frame")
     if first_frames:
@@ -133,7 +198,11 @@ def check(path):
             f"crossOriginIsolated：{report.get('crossOriginIsolated')}）",
             f"- wasm のメモリー：{report.get('wasmMemoryBytes')} B",
             f"- 字体の読み込み：{report.get('fontLoadMs')} ms",
+            f"- WebGPU を使わなかったわけ：{report.get('webgpuError') or 'なし'}",
         ]
+        console = report.get("console") or []
+        if console:
+            lines += ["", "ページの console（警告と誤り）：", "", "```", *console, "```"]
 
     exercises = find(events, "exercise")
     if exercises:
@@ -165,10 +234,12 @@ def main():
     parser.add_argument("events", type=pathlib.Path)
     parser.add_argument("--wait", choices=["first-frame", "report", "exercise"])
     parser.add_argument("--timeout", type=float, default=120)
+    parser.add_argument("--screenshot", type=pathlib.Path, action="append", default=[])
+    parser.add_argument("--log", type=pathlib.Path)
     args = parser.parse_args()
     if args.wait:
         return wait(args.events, args.wait, args.timeout)
-    return check(args.events)
+    return check(args.events, args.screenshot, args.log)
 
 
 if __name__ == "__main__":
