@@ -2,9 +2,10 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-# Checks every pull request and every push to main. For now only the license notices (job fmt); the build of the
-# prototype (wasm32 with Rust, the app with Xcode) and its run on the iOS simulator come with 4rtofl/Gasho.iOS#2,
-# which adds its jobs to this workflow.
+# Checks every pull request and every push to main: the license notices and the Rust format (fmt), the prototype's
+# page built for wasm32 on Linux (web), and the app built for the iOS simulator, started there and photographed (ios).
+# On main and when run by hand, it also signs the app and uploads it to TestFlight, if the Apple secrets are there
+# (testflight; 4rtofl/Gasho.iOS#2).
 name: CI
 
 on:
@@ -12,6 +13,8 @@ on:
   pull_request:
   push:
     branches: [main]
+  # Run by hand on main to upload to TestFlight, for one, once the secrets are in.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -31,3 +34,154 @@ jobs:
       # Every file says its copyright and license (REUSE: https://reuse.software/; REUSE.toml for the files that cannot
       # hold a comment).
       - run: pipx run reuse==6.3.0 lint
+      - run: cargo fmt --all --check
+      # How ci/check-events.py tells the simulator's Metal bug from other crashes.
+      - run: python3 -B -I ci/test_check_events.py
+
+  # The page the app bundles: the GPUI module (web), the plugin's component turned into JavaScript (plugin), and the
+  # Japanese font (ci/build-web.sh).
+  web:
+    name: web
+    runs-on: ubuntu-latest
+    env:
+      TRUNK_VERSION: v0.22.2
+    steps:
+      - uses: actions/checkout@v4
+      # Installs the toolchain of rust-toolchain.toml (stable, with wasm32-unknown-unknown).
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install Trunk
+        run: |
+          curl -fsSL --retry 3 -o trunk.tar.gz \
+            "https://github.com/trunk-rs/trunk/releases/download/$TRUNK_VERSION/trunk-x86_64-unknown-linux-gnu.tar.gz"
+          curl -fsSL --retry 3 -o trunk.tar.gz.sha256 \
+            "https://github.com/trunk-rs/trunk/releases/download/$TRUNK_VERSION/trunk-x86_64-unknown-linux-gnu.tar.gz.sha256"
+          echo "$(cut -d' ' -f1 trunk.tar.gz.sha256)  trunk.tar.gz" | sha256sum -c -
+          mkdir -p "$HOME/.local/bin"
+          tar xzf trunk.tar.gz -C "$HOME/.local/bin"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - run: ci/build-web.sh
+      - name: Sizes
+        run: |
+          {
+            echo "## アプリに入れるページ"
+            echo
+            echo '```'
+            du -ah web/dist | sort -h
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+          if-no-files-found: error
+
+  # The app for the simulator: started there, it must tell CI it drew its first frame, draw the plugin's parts and get
+  # its Keychain value back (ci/sim-smoke.sh, ci/check-events.py). The screenshot and the logs are kept as an Artifact.
+  ios:
+    name: ios
+    needs: web
+    runs-on: macos-26
+    timeout-minutes: 40
+    env:
+      XCODEGEN_VERSION: 2.49.1
+      XCODEGEN_SHA256: 85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: app/web
+      - name: Install XcodeGen
+        run: |
+          curl -fsSL --retry 3 -o xcodegen.zip \
+            "https://github.com/yonaskolb/XcodeGen/releases/download/$XCODEGEN_VERSION/xcodegen.zip"
+          echo "$XCODEGEN_SHA256  xcodegen.zip" | shasum -a 256 -c -
+          unzip -q xcodegen.zip -d "$RUNNER_TEMP/xcodegen"
+          echo "$RUNNER_TEMP/xcodegen/xcodegen/bin" >> "$GITHUB_PATH"
+      - run: xcodebuild -version
+      - run: xcodegen generate --spec app/project.yml
+      - name: Build for the simulator
+        run: |
+          xcodebuild -project app/GashoCanary.xcodeproj -scheme GashoCanary -configuration Release \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath app/build \
+            CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- build
+      - name: Start on the simulator and check
+        run: ci/sim-smoke.sh app/build/Build/Products/Release-iphonesimulator/GashoCanary.app simulator
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios-simulator
+          path: simulator
+          if-no-files-found: warn
+
+  # On main and when run by hand: signed with Apple Distribution and uploaded to TestFlight for internal testing,
+  # only when all the Apple secrets are set; without them, it says so in the job's summary and passes
+  # (CONTRIBUTING.md, "TestFlight").
+  testflight:
+    name: testflight
+    needs: [web, ios]
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    runs-on: macos-26
+    timeout-minutes: 40
+    env:
+      XCODEGEN_VERSION: 2.49.1
+      XCODEGEN_SHA256: 85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      APPLE_ASC_KEY: ${{ secrets.APPLE_ASC_KEY }}
+      APPLE_ASC_KEY_ID: ${{ secrets.APPLE_ASC_KEY_ID }}
+      APPLE_ASC_ISSUER_ID: ${{ secrets.APPLE_ASC_ISSUER_ID }}
+      APPLE_DISTRIBUTION_P12: ${{ secrets.APPLE_DISTRIBUTION_P12 }}
+      APPLE_DISTRIBUTION_PASSWORD: ${{ secrets.APPLE_DISTRIBUTION_PASSWORD }}
+    steps:
+      - name: Check the secrets
+        id: secrets
+        run: |
+          missing=()
+          for name in APPLE_TEAM_ID APPLE_ASC_KEY APPLE_ASC_KEY_ID APPLE_ASC_ISSUER_ID APPLE_DISTRIBUTION_P12 \
+            APPLE_DISTRIBUTION_PASSWORD; do
+            [ -n "${!name}" ] || missing+=("$name")
+          done
+          if [ ${#missing[@]} -eq 0 ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            {
+              echo "## TestFlight"
+              echo
+              echo "secret が無いので、TestFlight に上げませんでした（無いもの：${missing[*]}）。"
+              echo "置き方は CONTRIBUTING.md の「TestFlight」にあります。"
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/checkout@v4
+        if: steps.secrets.outputs.ready == 'true'
+      - uses: actions/download-artifact@v4
+        if: steps.secrets.outputs.ready == 'true'
+        with:
+          name: web-dist
+          path: app/web
+      - name: Install XcodeGen
+        if: steps.secrets.outputs.ready == 'true'
+        run: |
+          curl -fsSL --retry 3 -o xcodegen.zip \
+            "https://github.com/yonaskolb/XcodeGen/releases/download/$XCODEGEN_VERSION/xcodegen.zip"
+          echo "$XCODEGEN_SHA256  xcodegen.zip" | shasum -a 256 -c -
+          unzip -q xcodegen.zip -d "$RUNNER_TEMP/xcodegen"
+          echo "$RUNNER_TEMP/xcodegen/xcodegen/bin" >> "$GITHUB_PATH"
+      - if: steps.secrets.outputs.ready == 'true'
+        run: xcodegen generate --spec app/project.yml
+      - name: Sign and upload to TestFlight
+        if: steps.secrets.outputs.ready == 'true'
+        # A build number of its own for each run and each attempt of it.
+        run: ci/testflight.sh "$(( GITHUB_RUN_NUMBER * 10 + GITHUB_RUN_ATTEMPT ))"
+      - name: Summary
+        if: steps.secrets.outputs.ready == 'true'
+        run: |
+          {
+            echo "## TestFlight"
+            echo
+            echo "ビルド $(( GITHUB_RUN_NUMBER * 10 + GITHUB_RUN_ATTEMPT )) を TestFlight に上げました（内部のテストだけ）。"
+          } >> "$GITHUB_STEP_SUMMARY"

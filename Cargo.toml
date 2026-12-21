@@ -1,0 +1,23 @@
+# SPDX-FileCopyrightText: 2026 4rtofl
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# The prototype's Rust (4rtofl/Gasho.iOS#2), both for wasm32-unknown-unknown: the GPUI page (web) and the plugin's
+# component (plugin). ci/build-web.sh builds them; the Swift shell is in app.
+[workspace]
+members = ["plugin", "web"]
+# egpui with GPUI's clock, made by ci/patch-egpui.sh (not in git).
+exclude = ["vendor"]
+resolver = "3"
+
+# egpui 0.3.5 uses std::time::Instant where GPUI's clock is web_time::Instant on the web, so it does not build for
+# wasm32 (CONTRIBUTING.md, "egpui の時計"). A stopgap until egpui uses GPUI's clock itself: then remove this, ci/patch-egpui.*
+# and their calls, and raise egpui in web/Cargo.toml.
+[patch.crates-io]
+egpui = { path = "vendor/egpui" }
+
+[profile.release]
+# The page goes into the app, so its size counts; one thread on stable Rust (gpui_platform::single_threaded_web).
+opt-level = "s"
+codegen-units = 16
+panic = "abort"

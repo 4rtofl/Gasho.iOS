@@ -1,0 +1,57 @@
+# SPDX-FileCopyrightText: 2026 4rtofl
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# The prototype's shell (4rtofl/Gasho.iOS#2). `xcodegen generate` in this folder writes GashoCanary.xcodeproj and
+# Info.plist (both left out of git). The page goes in as the folder `web`: CI copies web/dist there first
+# (.github/workflows/ci.yml).
+name: GashoCanary
+options:
+  bundleIdPrefix: io.github.fourrtofl.gasho
+  deploymentTarget:
+    iOS: "26.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    MARKETING_VERSION: "0.1.0"
+    # CI gives each TestFlight build its run number (ci/testflight.sh).
+    CURRENT_PROJECT_VERSION: "1"
+targets:
+  GashoCanary:
+    type: application
+    platform: iOS
+    # A shared scheme, for xcodebuild -scheme GashoCanary.
+    scheme: {}
+    sources:
+      - path: Sources
+      - path: Resources/Assets.xcassets
+      - path: web
+        type: folder
+        buildPhase: resources
+    info:
+      path: Info.plist
+      properties:
+        CFBundleDisplayName: Gasho Canary
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSRequiresIPhoneOS: true
+        # The app uses no encryption of its own (HTTPS of the system's only), so TestFlight asks nothing.
+        ITSAppUsesNonExemptEncryption: false
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        # 120 Hz on ProMotion iPhones (CADisplayLink and WebKit's animation frames).
+        CADisableMinimumFrameDurationOnPhone: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.fourrtofl.gasho.canary
+        PRODUCT_NAME: GashoCanary
+        TARGETED_DEVICE_FAMILY: "1"
+        SWIFT_VERSION: "5.0"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        GENERATE_INFOPLIST_FILE: NO
+        ENABLE_USER_SCRIPT_SANDBOXING: YES
+        # Signed on the command line: ad hoc for the simulator, Apple Distribution for TestFlight (ci/testflight.sh).
+        CODE_SIGN_STYLE: Manual
