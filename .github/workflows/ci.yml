@@ -1,0 +1,33 @@
+# SPDX-FileCopyrightText: 2026 4rtofl
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# Checks every pull request and every push to main. For now only the license notices (job fmt); the build of the
+# prototype (wasm32 with Rust, the app with Xcode) and its run on the iOS simulator come with 4rtofl/Gasho.iOS#2,
+# which adds its jobs to this workflow.
+name: CI
+
+on:
+  # Not limited to a base branch, so that a pull request stacked on another one is checked too.
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# A newer push to a pull request makes its older run useless. On main, each commit gets a group of its own, so that a
+# push does not replace another's run still waiting to start.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  fmt:
+    name: fmt
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Every file says its copyright and license (REUSE: https://reuse.software/; REUSE.toml for the files that cannot
+      # hold a comment).
+      - run: pipx run reuse==6.3.0 lint
