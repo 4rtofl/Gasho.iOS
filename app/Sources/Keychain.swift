@@ -7,7 +7,7 @@ import Security
 
 /// Generic passwords of this app's own service, readable after the first unlock and kept on this device only.
 enum Keychain {
-    private static let service = "io.github.fourrtofl.gasho.canary.poc"
+    private static let service = "org.Artofl.gasho.canary.poc"
 
     private static func query(_ key: String) -> [String: Any] {
         [

@@ -12,24 +12,22 @@ SPDX-License-Identifier: MPL-2.0
 
 main のルールセットは、PR に次のチェックを求めます。すべて通らないと、マージできません。
 
-- `epic-approved`（承認の要る Epic の sub PR を、その Epic の PR が承認されるまで main に入れない。[4rtofl/Gasho.Epic#894](https://github.com/4rtofl/Gasho.Epic/issues/894)）
+- `fmt`・`web`・`ios`（CI の job。出どころは GitHub Actions。`.github/workflows/ci.yml`。することは下の「[CI](#ci)」）
+- `epic-approved`（出どころは Gasho Triage の App。承認の要る Epic の sub PR を、その Epic の PR が承認されるまで main に入れない。[4rtofl/Gasho.Epic#894](https://github.com/4rtofl/Gasho.Epic/issues/894)）
   - 承認の要る Epic（Epic の bot が、その Epic の PR に承認を求めるもの）の sub PR では、Epic の PR が承認されるまで pending のままです。承認されると、Epic の bot が success にします
   - ほかの PR（承認の要らない Epic の sub PR、sub PR でない PR）には、Gasho.Epic の sub PR の bot（Gasho Triage の App。`.github/workflows/sub-pr-auto-merge.yml`）が、すぐ success を付けます
   - fork からの PR には付きません。fork からの PR は受け付けません（[Gasho.Epic の CONTRIBUTING.md](https://github.com/4rtofl/Gasho.Epic/blob/main/CONTRIBUTING.md)）
   - 判定と付け方は、[Gasho.Epic の README の「sub PR の自動マージ」](https://github.com/4rtofl/Gasho.Epic/blob/main/README.md#承認の要る-epic-の-sub-prepic-approved)にあります
-  - Gasho.iOS には、Gasho Triage の App がまだ入っていません。そのため今は、ルールセットのこのチェックの出どころを限っておらず、`epic-approved` は付きません（下の「組織の管理者が行うこと」）。それまでは、sub PR は自動ではマージされず、人がマージします
 
-CI（`.github/workflows/ci.yml`）の job（`fmt`・`web`・`ios`。下の「[CI](#ci)」）は、まだ必須のチェックではありません。利用者の許しを得てから、ルールセットとここに足します。
+`testflight` の job は、PR では流れないので、必須のチェックではありません。Gasho Triage の App と、bot の workflow が使う secret の `TRIAGE_APP_PRIVATE_KEY` は、Gasho.iOS に入っています（2026-12-21）。
 
 必須のチェックや、下の「手元で確かめる」のコマンドを変えたときは、このファイルを同じ PR で直します。[Gasho.Epic の CONTRIBUTING.md](https://github.com/4rtofl/Gasho.Epic/blob/main/CONTRIBUTING.md) の必須のチェックの表も、同じ親の Issue の中で直します（[この決まりを変えるとき](https://github.com/4rtofl/Gasho.Epic/blob/main/CONTRIBUTING.md#この決まりを変えるとき)）。
 
 ### 組織の管理者が行うこと
 
-Gasho.iOS を貢献の流れに乗せるには、組織 4rtofl の管理者が、次を行います（[4rtofl/Gasho.Epic#1169](https://github.com/4rtofl/Gasho.Epic/issues/1169)）。
+残っているのは、次の 1 つです（[4rtofl/Gasho.Epic#1169](https://github.com/4rtofl/Gasho.Epic/issues/1169)）。
 
-1. GitHub App の Gasho Epic・Gasho Triage・Chusai の Repository access に、Gasho.iOS を足す
-2. Actions の secret の `TRIAGE_APP_PRIVATE_KEY`（Gasho Triage の秘密鍵）を、Gasho.iOS に置く。`sub-pr-auto-merge.yml` と `epic-notify.yml` が使う
-3. 1 と 2 のあとで、main のルールセットの必須のチェック `epic-approved` の出どころを、Gasho Triage の App に限る
+- GitHub App の Gasho Epic の Repository access に、Gasho.iOS を足す。まだ入っていません。Repository access を変えられるのは、組織 4rtofl のオーナーだけです
 
 ## 手元で確かめる
 
@@ -101,10 +99,17 @@ egpui が GPUI の時計にそろえた版を出したら、次の手順で外�
 
 `testflight` の job は、次の secret がすべてあるときだけ、試作を TestFlight の内部のテストに上げます。Apple の側の準備と secret を置くのは、人が行います。
 
-1. App Store Connect に、bundle ID `io.github.fourrtofl.gasho.canary`・名前 Gasho Canary の App を作り、内部のテスターを足す
-2. App Store Connect の API キーを、App Manager の役割で作る。「証明書、ID、プロファイル」へのアクセスを付ける。Admin にはしない（足りないと分かったら、上げるかを利用者が決める）
-3. Apple Distribution の証明書を作り、秘密鍵ごと p12 に書き出す
-4. Gasho.iOS の Actions の secret に、次を置く
+次は済んでいます（2026-12-23）。bundle ID は、どこでも大文字の A を含めて `org.Artofl.gasho.canary` と書きます（`ci/asc-profile.py` は、大文字と小文字を区別して探します）。
+
+- Certificates, Identifiers & Profiles の App ID：`org.Artofl.gasho.canary`（Description は Gasho Canary）
+- App Store Connect の App：名前 Gasho Canary、SKU `gasho-canary`、言語は日本語
+- TestFlight の内部のテストのグループ「Canary」（自動配信は有効）と、テスター 1 人
+- App Store Connect API のチームキー（役割は App Manager）。キーを作る画面で選ぶのは役割だけで、「証明書、ID、プロファイル」へのアクセスを付ける欄はありません。まず App Manager のキーで試し、`ci/asc-profile.py` が断られたら、Admin のキーにするかを利用者が決めます
+
+残りは次の 2 つです。
+
+1. Apple Distribution の証明書を作り、秘密鍵ごと p12 に書き出す（Linux での書き出し方は、下の表のあと）
+2. Gasho.iOS の Actions の secret に、次を置く
 
 | secret | 中身 |
 | --- | --- |
@@ -112,11 +117,21 @@ egpui が GPUI の時計にそろえた版を出したら、次の手順で外�
 | `APPLE_ASC_KEY` | API キーの `.p8` の中身（`-----BEGIN PRIVATE KEY-----` から） |
 | `APPLE_ASC_KEY_ID` | API キーの Key ID |
 | `APPLE_ASC_ISSUER_ID` | API キーの Issuer ID |
-| `APPLE_DISTRIBUTION_P12` | Apple Distribution の p12 を base64 にしたもの（`base64 -i distribution.p12 \| pbcopy`） |
+| `APPLE_DISTRIBUTION_P12` | Apple Distribution の p12 を base64 にしたもの（Mac では `base64 -i distribution.p12`、Linux では `base64 -w0 distribution.p12`） |
 | `APPLE_DISTRIBUTION_PASSWORD` | その p12 のパスワード |
+
+p12 を Linux の openssl で作るときは、Mac の `security import` が読める古い形の暗号を指定します。
+
+```sh
+openssl pkcs12 -export -inkey distribution.key -in distribution.pem -out distribution.p12 \
+  -keypbe PBE-SHA1-3DES -certpbe PBE-SHA1-3DES -macalg sha1
+```
+
+ファイルから読む 2 つは、次のように置きます。
 
 ```sh
 gh secret set APPLE_ASC_KEY -R 4rtofl/Gasho.iOS < AuthKey_XXXXXXXXXX.p8
+# Linux では base64 -i を base64 -w0 にする
 gh secret set APPLE_DISTRIBUTION_P12 -R 4rtofl/Gasho.iOS --body "$(base64 -i distribution.p12)"
 ```
 
@@ -128,7 +143,7 @@ secret を置いたら、main で 1 回流して、上がることを確かめ�
 gh workflow run ci.yml -R 4rtofl/Gasho.iOS --ref main
 ```
 
-API キーの権限が足りないと、`asc-profile.py` が「App Store Connect API refused the key」と書いて落ちます。
+API キーの権限が足りないと、`asc-profile.py` が「App Store Connect API refused the key」と書いて落ちます。そのときは、上のとおり、Admin のキーにするかを利用者が決めます。
 
 ### iPhone で確かめる
 

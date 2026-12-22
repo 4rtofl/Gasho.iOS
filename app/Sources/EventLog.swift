@@ -11,7 +11,7 @@ final class EventLog: @unchecked Sendable {
     static let shared = EventLog()
 
     private let file: URL
-    private let queue = DispatchQueue(label: "io.github.fourrtofl.gasho.canary.events")
+    private let queue = DispatchQueue(label: "org.Artofl.gasho.canary.events")
 
     private init() {
         let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
