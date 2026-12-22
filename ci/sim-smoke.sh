@@ -23,7 +23,7 @@ app="$1"
 mkdir -p "$2"
 out="$(cd "$2" && pwd)"
 here="$(cd "$(dirname "$0")" && pwd)"
-bundle=io.github.fourrtofl.gasho.canary
+bundle=org.Artofl.gasho.canary
 first_frame_timeout="${FIRST_FRAME_TIMEOUT:-180}"
 report_timeout="${REPORT_TIMEOUT:-60}"
 

@@ -14,7 +14,7 @@ SPDX-License-Identifier: MPL-2.0
 
 - `web/`：GPUI の画面（Rust、wasm32-unknown-unknown、gpui 0.3.0 と egpui 0.3.5、1 本のスレッド）と、それを起こすページ（`index.html`・`index.js`）
 - `plugin/`：プラグインの試しの component（WIT と Rust）。jco で JavaScript に直し、同じ WebView で動かす
-- `app/`：Swift の殻（XcodeGen）。WKWebView に、アプリに入れたページを custom scheme `gasho://` で渡し、通知と Keychain のアダプターをつなぐ。アプリの名前は Gasho Canary、bundle ID は `io.github.fourrtofl.gasho.canary`、iOS 26 以上
+- `app/`：Swift の殻（XcodeGen）。WKWebView に、アプリに入れたページを custom scheme `gasho://` で渡し、通知と Keychain のアダプターをつなぐ。アプリの名前は Gasho Canary、bundle ID は `org.Artofl.gasho.canary`、iOS 26 以上
 - `ci/`：CI の台本。ページを組む、シミュレーターで起動して確かめる、TestFlight に上げる
 
 貢献の決まりと、CI・TestFlight・iPhone で確かめることは [CONTRIBUTING.md](CONTRIBUTING.md) にあります。

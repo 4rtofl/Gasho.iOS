@@ -7,7 +7,7 @@
 # (.github/workflows/ci.yml).
 name: GashoCanary
 options:
-  bundleIdPrefix: io.github.fourrtofl.gasho
+  bundleIdPrefix: org.Artofl.gasho
   deploymentTarget:
     iOS: "26.0"
   createIntermediateGroups: true
@@ -46,7 +46,7 @@ targets:
         CADisableMinimumFrameDurationOnPhone: true
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: io.github.fourrtofl.gasho.canary
+        PRODUCT_BUNDLE_IDENTIFIER: org.Artofl.gasho.canary
         PRODUCT_NAME: GashoCanary
         TARGETED_DEVICE_FAMILY: "1"
         SWIFT_VERSION: "5.0"

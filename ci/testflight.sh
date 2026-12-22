@@ -17,7 +17,7 @@
 # APPLE_DISTRIBUTION_PASSWORD. Run from the repository's root, after XcodeGen wrote app/GashoCanary.xcodeproj.
 set -euo pipefail
 build_number="$1"
-bundle=io.github.fourrtofl.gasho.canary
+bundle=org.Artofl.gasho.canary
 work="${RUNNER_TEMP:-$(mktemp -d)}/testflight"
 mkdir -p "$work"
 keychain="$work/signing.keychain-db"
