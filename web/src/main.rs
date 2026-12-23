@@ -21,6 +21,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use egpui::{ActiveTheme, Button, ButtonVariant, Icon, IconName, TextInput};
+use gasho_ios_web::screen_scroll;
 use gpui::{
     App, Context, Entity, FocusHandle, FontFallbacks, FontWeight, SharedString, Window, WindowOptions, div, prelude::*,
     px, relative,
@@ -672,33 +673,31 @@ impl Render for Poc {
             .pb(insets.bottom)
             .pl(insets.left)
             .pr(insets.right)
-            .child(
-                div().id("scroll").size_full().overflow_y_scroll().child(
-                    div()
-                        .w_full()
-                        .flex()
-                        .flex_col()
-                        .gap_6()
-                        .pt_2()
-                        .px_5()
-                        .pb_10()
-                        .child(
-                            div()
-                                .text_size(px(22.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child("Gasho Canary：WKWebView の GPUI"),
-                        )
-                        .child(graphics)
-                        .child(memory)
-                        .child(japanese)
-                        .child(emoji)
-                        .child(icons)
-                        .child(input)
-                        .child(plugin)
-                        .child(adapters)
-                        .child(about),
-                ),
-            );
+            .child(screen_scroll(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .gap_6()
+                    .pt_2()
+                    .px_5()
+                    .pb_10()
+                    .child(
+                        div()
+                            .text_size(px(22.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("Gasho Canary：WKWebView の GPUI"),
+                    )
+                    .child(graphics)
+                    .child(memory)
+                    .child(japanese)
+                    .child(emoji)
+                    .child(icons)
+                    .child(input)
+                    .child(plugin)
+                    .child(adapters)
+                    .child(about),
+            ));
         egpui::focus::root(root, &self.focus, cx)
     }
 }

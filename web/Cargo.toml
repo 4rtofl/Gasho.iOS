@@ -10,14 +10,22 @@ publish = false
 description = "The prototype's page: EGPUI on GPUI for the web, drawn in the shell's WKWebView"
 license = "MPL-2.0"
 
+# The screen's scrolling, which also builds on Linux for its tests (`cargo test -p gasho-ios-web --lib`).
+[lib]
+name = "gasho_ios_web"
+path = "src/lib.rs"
+
 # Trunk builds this binary for wasm32-unknown-unknown (web/index.html, ci/build-web.sh).
 [[bin]]
 name = "gasho-ios-web"
 path = "src/main.rs"
 
 [dependencies]
-egpui = "0.3.5"
 gpui = { version = "0.3.0", default-features = false }
+
+# What only the page (src/main.rs) uses, so that the tests on Linux do not build it.
+[target.'cfg(target_family = "wasm")'.dependencies]
+egpui = "0.3.5"
 # Without `multithreaded` (its default), which needs nightly Rust: one thread with `single_threaded_web()`.
 gpui_platform = { version = "0.3.0", default-features = false }
 js-sys = "0.3"
@@ -26,3 +34,6 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
+
+[dev-dependencies]
+gpui = { version = "0.3.0", default-features = false, features = ["test-support"] }
