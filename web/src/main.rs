@@ -12,8 +12,8 @@
 //! scrolled. Below them, it draws the tree of parts a plugin's WIT component returns (plugin/), and it writes a value
 //! to the Keychain and reads it back through the shell.
 //!
-//! The page talks to the shell only through `web/index.js` (`globalThis.gashoPoc`), which posts the four messages the
-//! shell accepts: a notification, the Keychain, the first frame, and the values shown here.
+//! The page talks to the shell only through `web/index.js` (`globalThis.gashoPoc`): a notification and the Keychain go
+//! through `globalThis.gashoHost` (`web/host.mjs`), and the first frame and the values shown here to the shell's log.
 
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -64,7 +64,7 @@ mod bridge {
         #[wasm_bindgen(js_namespace = gashoPoc, js_name = pluginParts, catch)]
         pub fn plugin_parts() -> Result<String, JsValue>;
 
-        /// Has the shell write `value` to the Keychain, then read it back; resolves to the value read.
+        /// Has the shell save `value` in the settings, in the Keychain, then read them back; resolves to the value read.
         #[wasm_bindgen(js_namespace = gashoPoc, js_name = keychainRoundTrip)]
         pub fn keychain_round_trip(value: &str) -> js_sys::Promise;
 

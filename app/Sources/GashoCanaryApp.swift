@@ -15,8 +15,11 @@ struct GashoCanaryApp: App {
 
     var body: some Scene {
         WindowGroup {
-            PageView()
-                .ignoresSafeArea()
+            // Under XCTest (app/Tests), the tests open pages of their own.
+            if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil {
+                PageView()
+                    .ignoresSafeArea()
+            }
         }
     }
 }
@@ -26,23 +29,13 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
-        // Banners show while the app is open too (Adapter.notify posts them with the page in front).
-        UNUserNotificationCenter.current().delegate = NotificationPresenter.shared
+        // Before this returns: a pressed notification may be what launches the app.
+        UNUserNotificationCenter.current().delegate = HostNotifications.shared
+        HostStore.removePrototypes()
         EventLog.shared.write("launched", [
             "processStartMs": Launch.processStartMs,
             "bundleVersion": Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "",
         ])
         return true
-    }
-}
-
-final class NotificationPresenter: NSObject, UNUserNotificationCenterDelegate {
-    static let shared = NotificationPresenter()
-
-    func userNotificationCenter(
-        _ center: UNUserNotificationCenter,
-        willPresent notification: UNNotification
-    ) async -> UNNotificationPresentationOptions {
-        [.banner, .list, .sound]
     }
 }

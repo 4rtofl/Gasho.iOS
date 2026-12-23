@@ -54,6 +54,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      # The page's side of `globalThis.gashoHost`, with a stand-in for WebKit's message handler.
+      - run: node --test web/host.test.mjs
       - name: Install Trunk
         run: |
           curl -fsSL --retry 3 -o trunk.tar.gz \
@@ -84,8 +86,9 @@ jobs:
           path: web/dist
           if-no-files-found: error
 
-  # The app for the simulator: started there, it must tell CI it drew its first frame, draw the plugin's parts and get
-  # its Keychain value back (ci/sim-smoke.sh, ci/check-events.py). The screenshot and the logs are kept as an Artifact.
+  # The app for the simulator: the tests of Swift's side of `gashoHost` run inside it (app/Tests, ci/sim-test.sh). Then,
+  # started there, it must tell CI it drew its first frame, draw the plugin's parts and get its settings back from the
+  # Keychain (ci/sim-smoke.sh, ci/check-events.py). The screenshot and the logs are kept as an Artifact.
   ios:
     name: ios
     needs: web
@@ -109,12 +112,20 @@ jobs:
           echo "$RUNNER_TEMP/xcodegen/xcodegen/bin" >> "$GITHUB_PATH"
       - run: xcodebuild -version
       - run: xcodegen generate --spec app/project.yml
+      # ENABLE_TESTABILITY: the tests reach into the app (`@testable import`), which a Release build does not let them.
       - name: Build for the simulator
+        id: build
         run: |
           xcodebuild -project app/GashoCanary.xcodeproj -scheme GashoCanary -configuration Release \
             -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath app/build \
-            CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- build
+            CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- ENABLE_TESTABILITY=YES build-for-testing
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Test Swift's side of gashoHost
+        run: ci/sim-test.sh app/build simulator
       - name: Start on the simulator and check
+        if: always() && steps.build.outcome == 'success'
         run: ci/sim-smoke.sh app/build/Build/Products/Release-iphonesimulator/GashoCanary.app simulator
       - uses: actions/upload-artifact@v4
         if: always()

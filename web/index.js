@@ -6,12 +6,15 @@
 // (web/src/main.rs, `mod bridge`), loads the plugin's component (plugin/, turned into JavaScript by jco), then starts
 // the GPUI module. The fonts, the plugin and the module are fetched together.
 //
-// The page talks to the shell (app/Sources/Adapter.swift) through one message handler, `gasho`, and sends only four
-// kinds of message: `notify`, `keychain`, `firstFrame` and `report`. The shell gives the page `globalThis.gashoShell`
+// Notifications and the Keychain go through `globalThis.gashoHost` (host.mjs), as Gasho.GPUI's app will. For CI, the page
+// tells the shell (app/Sources/Adapter.swift) two kinds of message through the message handler `gasho`: `firstFrame` and
+// `report`. The shell gives the page `globalThis.gashoShell`
 // (its launch time, and once a second its memory and whether the phone is in Low Power Mode). Besides the values it
 // shows, `report` carries what helps find why a screen stays blank or slow (`diagnostics`): the time each step of the
 // start took, the canvas, what WebGPU gave, pixels read back right after GPUI drew, and the console's warnings and
 // errors.
+
+import { connectHost } from "./host.mjs";
 
 const status = document.getElementById("status");
 const handler = globalThis.webkit?.messageHandlers?.gasho;
@@ -321,6 +324,23 @@ async function loadPlugin() {
   return instance.ui ?? instance["gasho:poc/ui"];
 }
 
+// The settings the prototype keeps through `gashoHost`. The app that takes this page's place reads the same ones: with an
+// empty `server` and no device, they are those of an app not registered yet (Gasho.GPUI, src/config.rs). `sample.token`
+// stands for the device's token, which CI looks for in everything logged (ci/check-events.py, SECRET).
+const sampleConfig = (value, launches) =>
+  JSON.stringify({ server: "", sample: { value, launches, token: `gasho-secret-${Math.random().toString(36).slice(2)}` } });
+const sampleOf = (config) => {
+  try {
+    return JSON.parse(config)?.sample ?? null;
+  } catch {
+    return null;
+  }
+};
+// How many launches before this one saved settings that were still there when it started, and whether what this one saved
+// came back.
+let earlierLaunches = null;
+let keychainMatched = null;
+
 globalThis.gashoPoc = {
   now: () => performance.now(),
   mark,
@@ -418,14 +438,31 @@ globalThis.gashoPoc = {
     return JSON.stringify(ui.render());
   },
 
+  // Saves `value` with the settings, then connects again, as a page loaded anew does: that reads the Keychain.
   async keychainRoundTrip(value) {
-    await post({ type: "keychain", op: "set", key: "poc", value });
-    return await post({ type: "keychain", op: "get", key: "poc" });
+    if (!globalThis.gashoHost) {
+      throw new Error("gashoHost がありません");
+    }
+    earlierLaunches = sampleOf(globalThis.gashoHost.config())?.launches ?? 0;
+    const config = sampleConfig(value, earlierLaunches + 1);
+    await globalThis.gashoHost.saveConfig(config);
+    globalThis.gashoHost = await connectHost();
+    keychainMatched = globalThis.gashoHost.config() === config;
+    return sampleOf(globalThis.gashoHost.config())?.value;
   },
 
-  notify: (title, body) => post({ type: "notify", title, body }),
+  async notify(title, body) {
+    if (!globalThis.gashoHost) {
+      throw new Error("gashoHost がありません");
+    }
+    await globalThis.gashoHost.notify({ id: "sample", title, body });
+    return "出しました";
+  },
   report(json) {
-    post({ type: "report", values: { ...JSON.parse(json), marks, console: [...consoleLines] } }).catch(() => {});
+    const values = JSON.parse(json);
+    // The settings are not logged: only whether they came back.
+    const keychain = { matched: keychainMatched, earlierLaunches, error: values.keychain?.error ?? null };
+    post({ type: "report", values: { ...values, keychain, marks, console: [...consoleLines] } }).catch(() => {});
   },
   shellMemory: () => globalThis.gashoShell?.memory ?? "",
   lowPower: () => globalThis.gashoShell?.lowPower,
@@ -508,6 +545,9 @@ async function exercise() {
 }
 
 try {
+  // Before the module, which finds it there. Outside the shell there is none, and the page goes on without it.
+  globalThis.gashoHost = handler ? await connectHost() : undefined;
+  mark("host-connected");
   // Fetched and compiled apart from the start of the module, to see what each takes.
   const wasm = fetch("./gasho-ios-web_bg.wasm").then((response) => {
     mark("wasm-response");
