@@ -10,7 +10,7 @@ publish = false
 description = "The prototype's page: EGPUI on GPUI for the web, drawn in the shell's WKWebView"
 license = "MPL-2.0"
 
-# The screen's scrolling, which also builds on Linux for its tests (`cargo test -p gasho-ios-web --lib`).
+# The screen's layout and scrolling, which also builds on Linux for its tests (`cargo test -p gasho-ios-web --lib`).
 [lib]
 name = "gasho_ios_web"
 path = "src/lib.rs"

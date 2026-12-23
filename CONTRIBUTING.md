@@ -55,7 +55,7 @@ gh run view <run の ID> -R 4rtofl/Gasho.iOS --log-failed
 | job | どこで | すること |
 | --- | --- | --- |
 | `fmt` | Linux | `reuse lint` と `cargo fmt --all --check`。`ci/test_check_events.py`（`ci/check-events.py` が、シミュレーターの Metal の不具合とほかの落ち方を見分けるかの試験） |
-| `web` | Linux | `ci/build-web.sh`：egpui の時計を直した写しを作る（下の「[egpui の時計](#egpui-の時計)」）。プラグインの component（`plugin/`）を wasm32-unknown-unknown に組み、`jco new` で component にし、`jco transpile` で JavaScript に直す。日本語の字体を取る（下の「[字体](#字体)」）。GPUI の画面（`web/`）を Trunk で組む。できたページ（`web/dist`）を Artifact `web-dist` に残す。画面のスクロールの試験（`web/src/lib.rs`）を `cargo test --locked -p gasho-ios-web --lib` で流す：GPUI の試験用の窓で指を動かし、横に動かしても画面が動かないことと、縦に動かすと縦に動くことを、指を離したあとの慣性まで確かめる |
+| `web` | Linux | `ci/build-web.sh`：egpui の時計を直した写しを作る（下の「[egpui の時計](#egpui-の時計)」）。プラグインの component（`plugin/`）を wasm32-unknown-unknown に組み、`jco new` で component にし、`jco transpile` で JavaScript に直す。フォントを取る（下の「[フォント](#フォント)」）。GPUI の画面（`web/`）を Trunk で組む。できたページ（`web/dist`）を Artifact `web-dist` に残す。画面の試験（`web/src/lib.rs`・`web/src/scroll_stats.rs`）を `cargo test --locked -p gasho-ios-web --lib` で流す。GPUI の試験用のウィンドウで、次を確かめる：指を横に動かしても画面が動かず、縦に動かすと縦に動く（指を離したあとの慣性まで）。キーボードの分だけ見えている範囲を縮めると、フォーカスのある入力欄がその中に入り、戻すと画面も元の広さに戻る。長い値が右端を越えずに折り返す。ウィンドウの設定が描画を間引かない。スクロールの fps と描画の時間の計算が合っている |
 | `ios` | macOS（Xcode 26） | `web-dist` を `app/web` に置き、XcodeGen（`app/project.yml`）で作ったプロジェクトをシミュレーター向けに組む。`ci/sim-smoke.sh` で起動し、ページが wasm を動かし始めた知らせ（`main`）と、GPUI を起こす前に出す知らせ（プラグインの部品を画面のモデルの木に組んだ数と、Keychain の往復）を待って、`ci/check-events.py` で確かめる。続けて、「GPUI が窓を開いて最初の描画を求めた」知らせ（`gpui-frame`）を待ってから画面を撮る。続けて、ページが合成の事件で自分を触り（`-GashoExercise`。hover・Tab での focus の輪・スクロール）、そのあいだに壊れない（wasm の panic などが出ない）ことを確かめ、もう 1 枚撮る。描けたか（画面の大きさで描いた最初の絵・撮った画面が白くない・WebKit の GPU の process が落ちない）も確かめる。結果を job の要約に書く。画像（`simulator.png`・`simulator-exercised.png`）・殻の知らせ（`events.jsonl`）・ログ・クラッシュの報告（`crash-reports/`）を Artifact `ios-simulator` に残す |
 | `testflight` | macOS（Xcode 26） | main への push と `workflow_dispatch` のときだけ。下の「[TestFlight](#testflight)」の secret がすべてあるときだけ、署名して TestFlight に上げる。無ければ、上げなかったことを job の要約に書いて通る |
 
@@ -86,14 +86,16 @@ egpui が GPUI の時計にそろえた版を出したら、次の手順で外�
 1. `Cargo.toml` の `[patch.crates-io]` と `exclude = ["vendor"]`、`ci/patch-egpui.sh`・`ci/patch-egpui.py`、`ci/build-web.sh` の呼び出し、`.gitignore` の `/vendor/`、この節を消す
 2. `web/Cargo.toml` の egpui をその版に上げ、`cargo update -p egpui` で Cargo.lock を直す
 
-### 字体
+### フォント
 
-日本語の字体は git に入れず、`ci/fetch-font.sh` が CI で取ります（版ごとにリポジトリが重くならないように）。取るものと出どころは次のとおりで、版（コミット）と SHA-256 を台本に固定しています。字体を変えるときは、台本の URL と SHA-256 を直し、ここも直します。
+フォントは git に入れず、`ci/fetch-font.sh` が CI で取ります（バージョンごとにリポジトリが重くならないように）。デスクトップ（Gasho.GPUI）と同じ、Gen Interface JP v0.8.0 です。取るものと出どころは次のとおりで、コミットと SHA-256 をスクリプトに固定しています。フォントを変えるときは、スクリプトのコミットと SHA-256 を直し、ここも直します。
 
-- Noto Sans JP の Regular（`NotoSansJP-Regular.otf`、日本語の subset の OTF、約 4.5 MB）：[notofonts/noto-cjk](https://github.com/notofonts/noto-cjk) のタグ `Sans2.004` のコミット `523d033d` の `Sans/SubsetOTF/JP/NotoSansJP-Regular.otf`。太字は入れず、Regular で代わりに描く
-- SIL Open Font License 1.1 の文（`NotoSansJP-OFL.txt`）：同じコミットの `LICENSE`。字体と一緒に、アプリのページ（`web/fonts`）に入れる
+- Gen Interface JP の Regular・Medium・SemiBold（`GenInterfaceJP-*.ttf`、1 つ約 6.2 MB）：[4rtofl/Gasho.GPUI](https://github.com/4rtofl/Gasho.GPUI) のコミット `eb28ba8b` の `assets/fonts/`。配布元の [yamatoiizuka/gen-interface-jp](https://github.com/yamatoiizuka/gen-interface-jp) のリリースは 59 MB の zip 1 つなので、要るファイルだけをここから取る
+- SIL Open Font License 1.1 の文（`GenInterfaceJP-OFL.txt`）：同じコミットの `assets/licenses/gen-interface-jp-OFL.txt`。フォントと一緒に、アプリのページ（`web/fonts`）に入れる
 
-絵文字は入れません。GPUI の Web 版が、Canvas 2D で WebKit の字体（Apple Color Emoji）から描きます。英字は egpui に入っている Geist と JetBrains Mono です。
+画面の文字は、egpui の部品も含めて、英字も日本語もこのフォントで出します。3 つのうち 1 つでも読めなければ、画面の「フォントの読み込み」と `report` に誤りを出し、egpui に入っている Geist のままにします。
+
+絵文字は入れません。GPUI の Web 版が、Canvas 2D で WebKit のフォント（Apple Color Emoji）から描きます。
 
 ### TestFlight
 
@@ -161,14 +163,35 @@ App Store Connect API がキーを断ると（HTTP 401 か 403）、`asc-profile
 
 ### iPhone で確かめる
 
-TestFlight の内部のテストで iPhone に入れ、次を見ます（[4rtofl/Gasho.Epic#1169](https://github.com/4rtofl/Gasho.Epic/issues/1169) の「確かめ方」）。結果は 4rtofl/Gasho.Epic#1169 に書きます。
+TestFlight の内部のテストで iPhone に入れ、次を見ます。結果は、画面のスクリーンショットを付けて [4rtofl/Gasho.Epic#1572](https://github.com/4rtofl/Gasho.Epic/issues/1572) に書きます。
 
 1. 日本語の変換：入力欄で、ローマ字入力とかな入力の両方で、変換の候補・確定・削除・カーソルの移動ができるか。「送信」で下の一覧に入るか
-2. キーボードが出たときに、入力欄が隠れないか（画面を下までスクロールしてから入力欄に触れる）
-3. スクロールと慣性。指を縦に動かすと縦に動き、横に動かしても画面が縦に動かないか。120Hz（ProMotion）の iPhone で滑らかか
-4. 描けているか：画面が白くならず、日本語・絵文字・アイコンが出るか。しばらく触っても、画面が消えない（WebKit の GPU の process が落ちない）か。画面の「描画の方式」が WebGPU か WebGL2 か、「WebGPU」の行（使わなかったわけ）、「secure context」と navigator.gpu の有無。シミュレーターでは描けないため（上の「[シミュレーターで描けないとき](#シミュレーターで描けないとき)」）、ここで見ます
+2. キーボードが出たときに、入力欄が隠れないか（入力欄が画面の下のほうに来るまでスクロールしてから触れる）。出したまま指でスクロールでき、閉じると画面が元の広さに戻るか。隠れるときは、キーボードを出したまま画面の上へスクロールし、「スクロール」の欄の「見えている範囲」を撮る
+3. スクロールと慣性。指を縦に動かすと縦に動き、横に動かしても画面が縦に動かないか。滑らかか。数字は下の「[「スクロール」の欄の見方](#スクロールの欄の見方)」で見る
+4. 描けているか：画面が白くならず、日本語・絵文字・アイコンが出るか。文字がデスクトップと同じフォントで、日本語の太字（いちばん上の題など）も太いか。長い値（「secure context」など）が右端で切れずに折り返すか。しばらく触っても、画面が消えない（WebKit の GPU の process が落ちない）か。画面の「描画の方式」が WebGPU か WebGL2 か、「WebGPU」の行（使わなかったわけ）、「secure context」と navigator.gpu の有無。シミュレーターでは描けないため（上の「[シミュレーターで描けないとき](#シミュレーターで描けないとき)」）、ここで見ます
 5. 通知と Keychain：「通知を出す」で許可を聞かれ、許すと 1 秒後に通知が出るか。「Keychain」に「書いて読み返した」と出るか
 6. メモリーと起動の時間：画面の「メモリー」（wasm と、アプリの殻の footprint）と「最初の絵」（アプリの起動から最初の絵までの ms）。WebKit の側のメモリーは、アプリからは読めないので、Mac の Safari の Web インスペクター（設定の「Web インスペクタ」を入れ、Mac につなぐ）か Xcode の Instruments で見る
+
+#### 「スクロール」の欄の見方
+
+画面のいちばん上の「スクロール」の欄は、最後のスクロールの値を出します。設定の「バッテリー」で低電力モードを切り、次のようにします。
+
+1. 画面を強くはじき、指を離したあとの慣性で流れて止まるまで待つ。欄はいちばん上にあるので、下まで行ってから、上へ戻るようにはじくと、そのスクロールの値がそのまま読める
+2. 止まってから 1〜2 秒で、値が変わる。スクリーンショットを撮って、4rtofl/Gasho.Epic#1572 に貼る
+
+| 行 | 意味 |
+| --- | --- |
+| fps | スクロールで画面が動いているあいだに、GPUI が実際に描いたフレームの数（1 秒あたり）。0.25 秒より長く止まると、別のスクロールとして数える |
+| いちばん長い間隔 | フレームとフレームのあいだのうち、いちばん長いもの。60 fps なら約 17 ms。指を画面に置いたまま止めたあいだも入るので、はじいて測る |
+| 描画の時間 | 1 フレームを描くのに wasm が使った時間（CPU の分だけ。GPU の分は入らない） |
+| 低電力モード | 殻が 1 秒ごとに渡す。オンのあいだ、WebKit は描画を約 30 fps に抑える |
+| 見えている範囲 | safe area とキーボードを除いた、画面の高さと上下の端 |
+
+上限は約 60 fps です。120Hz（ProMotion）の iPhone でも、WebKit の既定の設定が WKWebView の描画を約 60 fps に抑え、公開の API では外せません。滑らかでないときは、次のように見分けます。
+
+- 描画の時間の平均が 16 ms に近いか、それより長い：wasm の描画が重い
+- 描画の時間は短いのに、fps が 60 よりずっと低い：WebKit の上限（低電力モードなど）か、GPU の側
+- fps は約 60 で、いちばん長い間隔だけが長い：ときどき引っかかっている。描画の時間の最大も長ければ wasm、短ければ WebKit か GPU の側
 
 ## 著作権とライセンスの表示
 

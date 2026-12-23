@@ -18,21 +18,21 @@ struct PageView: UIViewRepresentable {
     func updateUIView(_ webView: WKWebView, context: Context) {}
 }
 
-/// Owns the web view, and pushes the app's memory to the page once a second.
+/// Owns the web view, and pushes the app's memory and Low Power Mode to the page once a second.
 @MainActor
 final class Page: NSObject, WKNavigationDelegate {
     static let start = URL(string: "gasho://app/index.html")!
 
     let webView: WKWebView
-    private var memoryTimer: Timer?
+    private var statusTimer: Timer?
 
     override init() {
         let configuration = WKWebViewConfiguration()
         configuration.setURLSchemeHandler(SchemeHandler(), forURLScheme: "gasho")
         let content = configuration.userContentController
         // What the page is given before its scripts run: when the app's process started, for the time to the first
-        // frame, the app's memory (filled in by the timer), and whether to touch its own screen once it has reported
-        // (CI launches the app with -GashoExercise: ci/sim-smoke.sh).
+        // frame, the app's memory (filled in by the timer, which also adds `lowPower`), and whether to touch its own
+        // screen once it has reported (CI launches the app with -GashoExercise: ci/sim-smoke.sh).
         let exercise = ProcessInfo.processInfo.arguments.contains("-GashoExercise")
         content.addUserScript(WKUserScript(
             source: "globalThis.gashoShell = { launchedAtMs: \(Launch.processStartMs), memory: \"\", exercise: \(exercise) };",
@@ -56,14 +56,19 @@ final class Page: NSObject, WKNavigationDelegate {
         webView.isInspectable = true
         webView.load(URLRequest(url: Self.start))
 
-        memoryTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.pushMemory() }
+        statusTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.pushStatus() }
         }
     }
 
-    private func pushMemory() {
-        let text = Memory.footprintText()
-        webView.evaluateJavaScript("globalThis.gashoShell && (globalThis.gashoShell.memory = \(Self.jsString(text)));", completionHandler: nil)
+    private func pushStatus() {
+        let memory = Self.jsString(Memory.footprintText())
+        // WebKit draws at half its rate then, about 30 fps; the page shows it next to its own.
+        let lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+        webView.evaluateJavaScript(
+            "globalThis.gashoShell && Object.assign(globalThis.gashoShell, { memory: \(memory), lowPower: \(lowPower) });",
+            completionHandler: nil
+        )
     }
 
     private static func jsString(_ text: String) -> String {

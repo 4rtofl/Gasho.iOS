@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: MPL-2.0
 
 # Checks every pull request and every push to main: the license notices and the Rust format (fmt), the prototype's
-# page built for wasm32 and its scrolling tested on Linux (web), and the app built for the iOS simulator, started there
+# page built for wasm32 and its screen tested on Linux (web), and the app built for the iOS simulator, started there
 # and photographed (ios).
 # On main and when run by hand, it also signs the app and uploads it to TestFlight, if the Apple secrets are there
 # (testflight; 4rtofl/Gasho.iOS#2).
@@ -40,7 +40,7 @@ jobs:
       - run: python3 -B -I ci/test_check_events.py
 
   # The page the app bundles: the GPUI module (web), the plugin's component turned into JavaScript (plugin), and the
-  # Japanese font (ci/build-web.sh). Then the tests of how the page's screen scrolls.
+  # fonts (ci/build-web.sh). Then the tests of how the page's screen is laid out and scrolls.
   web:
     name: web
     runs-on: ubuntu-latest
@@ -65,8 +65,9 @@ jobs:
           tar xzf trunk.tar.gz -C "$HOME/.local/bin"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - run: ci/build-web.sh
-      # A finger over the screen's scroll area, in GPUI's test window (web/src/lib.rs). On Linux, since the simulator
-      # cannot draw the page; after build-web.sh, which puts egpui where Cargo.toml says.
+      # A finger over the screen's scroll area and a keyboard over its input, in GPUI's test window (web/src/lib.rs), and
+      # the numbers of a scroll (web/src/scroll_stats.rs). On Linux, since the simulator cannot draw the page; after
+      # build-web.sh, which puts egpui where Cargo.toml says.
       - run: cargo test --locked -p gasho-ios-web --lib
       - name: Sizes
         run: |

@@ -4,13 +4,14 @@
 
 // Starts the prototype's page (4rtofl/Gasho.iOS#2): sets up `globalThis.gashoPoc`, which the GPUI module calls
 // (web/src/main.rs, `mod bridge`), loads the plugin's component (plugin/, turned into JavaScript by jco), then starts
-// the GPUI module. The Japanese font, the plugin and the module are fetched together.
+// the GPUI module. The fonts, the plugin and the module are fetched together.
 //
 // The page talks to the shell (app/Sources/Adapter.swift) through one message handler, `gasho`, and sends only four
 // kinds of message: `notify`, `keychain`, `firstFrame` and `report`. The shell gives the page `globalThis.gashoShell`
-// (its launch time, and its memory once a second). Besides the values it shows, `report` carries what helps find why a
-// screen stays blank or slow (`diagnostics`): the time each step of the start took, the canvas, what WebGPU gave,
-// pixels read back right after GPUI drew, and the console's warnings and errors.
+// (its launch time, and once a second its memory and whether the phone is in Low Power Mode). Besides the values it
+// shows, `report` carries what helps find why a screen stays blank or slow (`diagnostics`): the time each step of the
+// start took, the canvas, what WebGPU gave, pixels read back right after GPUI drew, and the console's warnings and
+// errors.
 
 const status = document.getElementById("status");
 const handler = globalThis.webkit?.messageHandlers?.gasho;
@@ -79,12 +80,28 @@ webgpuProbe.then((result) => {
   mark("webgpu-probed");
 });
 
+// The frames GPUI drew from the first movement of a scroll on, three numbers each: when the animation frame started, how
+// long its callback took (the page's own work, not the GPU's), and whether the screen had moved (1 or 0). main.rs says
+// what it drew (`drew`), takes them once the screen has stopped (`takeScrollFrames`) and only then works them out, so
+// that timing a scroll does not slow it down.
+let scrollFrames = [];
+let scrolledAt = 0;
+// Within an animation frame: whether the screen moved, or null while GPUI has not drawn.
+let drew = null;
+
 // Callbacks to run right after the next animation frame GPUI draws in, before the browser shows (and clears) it.
 let afterFrame = [];
 const requestAnimationFrame = globalThis.requestAnimationFrame.bind(globalThis);
 globalThis.requestAnimationFrame = (callback) =>
   requestAnimationFrame((time) => {
+    drew = null;
+    const started = performance.now();
     callback(time);
+    const ended = performance.now();
+    if (drew || (drew !== null && scrollFrames.length > 0)) {
+      scrollFrames.push(started, ended - started, drew ? 1 : 0);
+      scrolledAt = drew ? ended : scrolledAt;
+    }
     const callbacks = afterFrame;
     afterFrame = [];
     for (const run of callbacks) {
@@ -200,7 +217,8 @@ function canvasState() {
 }
 
 // For 12 s after the first frame, every 500 ms, right after a frame: the canvas's size, whether the context is lost,
-// and the pixel in the middle. Sent once at the end (`timeline`).
+// and the pixel in the middle. Sent once at the end (`timeline`). Only under CI (the shell's `exercise`): it reads the
+// whole canvas back each time, which would hold up a scroll.
 function sampleTimeline() {
   const started = performance.now();
   const timeline = [];
@@ -269,17 +287,22 @@ function showError(error) {
 addEventListener("error", (event) => showError(event.error ?? event.message));
 addEventListener("unhandledrejection", (event) => showError(event.reason));
 
-// Fetched from the start, alongside the module; main.rs awaits it before it opens the window.
-const font = fetch("./fonts/NotoSansJP-Regular.otf").then(async (response) => {
-  if (!response.ok) {
-    throw new Error(`字体が読めません：HTTP ${response.status}`);
-  }
-  const bytes = new Uint8Array(await response.arrayBuffer());
+// Fetched from the start, alongside the module; main.rs awaits them before it opens the window.
+let fonts = Promise.all(
+  ["Regular", "Medium", "SemiBold"].map(async (weight) => {
+    const file = `GenInterfaceJP-${weight}.ttf`;
+    const response = await fetch(`./fonts/${file}`);
+    if (!response.ok) {
+      throw new Error(`フォントが読めません：${file}：HTTP ${response.status}`);
+    }
+    return new Uint8Array(await response.arrayBuffer());
+  }),
+).then((files) => {
   mark("font-fetched");
-  return bytes;
+  return files;
 });
-// Not left unhandled before main.rs awaits it.
-font.catch(() => {});
+// Not left unhandled before main.rs awaits them.
+fonts.catch(() => {});
 
 let ui = null;
 let pluginError = null;
@@ -301,7 +324,12 @@ async function loadPlugin() {
 globalThis.gashoPoc = {
   now: () => performance.now(),
   mark,
-  fontData: () => font,
+  // Handed over once: 18 MB that the page need not keep.
+  fontData() {
+    const files = fonts;
+    fonts = null;
+    return files;
+  },
 
   environment() {
     // The canvas GPUI kept: getContext gives back the context it already has, and null for any other kind.
@@ -374,7 +402,9 @@ globalThis.gashoPoc = {
         };
         post({ type: "firstFrame", ...times, marks, canvas }).catch(() => {});
         post({ type: "report", values: { diagnostics: diagnostics("first-frame") } }).catch(() => {});
-        sampleTimeline();
+        if (globalThis.gashoShell?.exercise) {
+          sampleTimeline();
+        }
         resolve(JSON.stringify(times));
       };
       afterFrame.push(check);
@@ -398,6 +428,19 @@ globalThis.gashoPoc = {
     post({ type: "report", values: { ...JSON.parse(json), marks, console: [...consoleLines] } }).catch(() => {});
   },
   shellMemory: () => globalThis.gashoShell?.memory ?? "",
+  lowPower: () => globalThis.gashoShell?.lowPower,
+
+  drew(moved) {
+    drew = moved;
+  },
+  takeScrollFrames(stopMs) {
+    if (performance.now() - scrolledAt < stopMs) {
+      return new Float64Array();
+    }
+    const frames = Float64Array.from(scrollFrames);
+    scrollFrames = [];
+    return frames;
+  },
 };
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
