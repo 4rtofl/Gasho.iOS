@@ -3,8 +3,8 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """Tests of ci/check-events.py: its telling of the simulator's Metal bug from other crashes (simulator_metal_bug), and
-what its check fails on when the screen is not drawn or the settings do not last (check), and its look for tokens in the
-logs (secrets).
+what its check fails on when the app does not start, draws nothing or lost its settings (check), and its look for tokens
+in the logs (secrets).
 
   python3 -B -I ci/test_check_events.py
 """
@@ -115,7 +115,7 @@ class SimulatorMetalBug(unittest.TestCase):
 
     def test_the_app_crashing_is_not(self):
         report(self.folder, "SimMetalHost-1.ips", DELETE_NULL)
-        report(self.folder, "GashoCanary-1.ips", [("GashoCanary", "Adapter.userContentController")], exception="EXC_CRASH")
+        report(self.folder, "GashoCanary-1.ips", [("GashoCanary", "Host.userContentController")], exception="EXC_CRASH")
         self.assertEqual(self.known(), [])
 
     def test_the_page_aborting_on_the_lost_connection_is_not(self):
@@ -125,33 +125,23 @@ class SimulatorMetalBug(unittest.TestCase):
         self.assertEqual(self.known(), [])
 
 
-def events(folder, *names):
-    """An events.jsonl with the page started, its early report (7 parts, the Keychain round trip) and more events."""
+def events(folder, *left_out, more=()):
+    """An events.jsonl of an app that found its settings, started its wasm module and drew its first screen, without the
+    events named in `left_out` and with `more` at its end."""
     lines = [
-        {"event": "launched"},
-        {"event": "main", "main": {"sinceLaunchMs": 1000, "sinceNavigationMs": 500}},
-        {"event": "host-save", "saved": True},
-        {
-            "event": "report",
-            "early": True,
-            "plugin": {"returned": 7, "modeled": 7, "error": None},
-            "keychain": {"matched": True, "earlierLaunches": 1, "error": None},
-        },
+        {"event": "launched", "at": 100},
+        {"event": "host-start", "at": 900, "config": "saved"},
+        {"event": "page-loaded", "at": 950},
+        {"event": "host-running", "at": 2000},
+        {"event": "host-ready", "at": 2500},
     ]
-    extra = {
-        # Run 50638299787: wgpu could not make its programs once the context was lost, before GPUI's first frame.
-        "page-error": {
-            "event": "page-error",
-            "pageError": "Unreachable code should not be executed",
-            "diagnostics": {"when": "error", "canvas": {"backing": [1, 1], "contextLost": True}},
-        },
-        "context-lost": {"event": "diagnostics", "diagnostics": {"when": "context-lost", "canvas": {}}},
-        "unknown-page-error": {"event": "page-error", "pageError": "panicked at egpui", "diagnostics": {"canvas": {}}},
-    }
-    lines += [extra[name] for name in names]
+    lines = [line for line in lines if line["event"] not in left_out] + list(more)
     path = folder / "events.jsonl"
     path.write_text("\n".join(json.dumps(line) for line in lines))
     return path
+
+
+FAILED = {"event": "host-failed", "at": 3000}
 
 
 class Check(unittest.TestCase):
@@ -164,40 +154,47 @@ class Check(unittest.TestCase):
     def tearDown(self):
         self.temporary.cleanup()
 
-    def check(self, path):
-        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-            return check_events.check(path, [], None, self.crashes)
+    def check(self, path, log=None):
+        self.out = io.StringIO()
+        with contextlib.redirect_stdout(self.out), contextlib.redirect_stderr(io.StringIO()):
+            return check_events.check(path, log, self.crashes)
+
+    def test_an_app_that_drew_its_first_screen_passes(self):
+        self.assertEqual(self.check(events(self.folder)), 0)
+        self.assertIn("2500 ms", self.out.getvalue())
 
     def test_nothing_drawn_with_the_metal_bug_passes(self):
         report(self.crashes, "SimMetalHost-1.ips", DELETE_NULL)
-        self.assertEqual(self.check(events(self.folder, "context-lost", "page-error")), 0)
+        self.assertEqual(self.check(events(self.folder, "host-ready")), 0)
+        self.assertEqual(self.check(events(self.folder, "host-ready", more=[FAILED])), 0)
+        self.assertEqual(self.check(events(self.folder, more=[FAILED])), 0)
 
     def test_nothing_drawn_without_the_metal_bug_fails(self):
-        self.assertEqual(self.check(events(self.folder, "context-lost", "page-error")), 1)
+        self.assertEqual(self.check(events(self.folder, "host-ready")), 1)
+        self.assertEqual(self.check(events(self.folder, more=[FAILED])), 1)
 
-    def test_a_panic_without_a_lost_context_fails_even_with_the_metal_bug(self):
+    def test_a_crash_of_webkits_gpu_process_fails_without_the_metal_bug(self):
+        log = self.folder / "simulator.log"
+        log.write_text("WebKit: gpuProcessExited: reason=Crash\n")
+        self.assertEqual(self.check(events(self.folder), log), 1)
         report(self.crashes, "SimMetalHost-1.ips", DELETE_NULL)
-        self.assertEqual(self.check(events(self.folder, "unknown-page-error")), 1)
+        self.assertEqual(self.check(events(self.folder), log), 0)
 
-    def test_no_main_fails_even_with_the_metal_bug(self):
+    def test_a_wasm_module_that_did_not_start_fails_even_with_the_metal_bug(self):
+        report(self.crashes, "SimMetalHost-1.ips", DELETE_NULL)
+        self.assertEqual(self.check(events(self.folder, "host-running")), 1)
+
+    def test_a_page_that_did_not_load_or_whose_process_ended_fails_even_with_the_metal_bug(self):
+        report(self.crashes, "SimMetalHost-1.ips", DELETE_NULL)
+        for name in ("navigation-failed", "web-process-terminated"):
+            self.assertEqual(self.check(events(self.folder, more=[{"event": name}])), 1, name)
+
+    def test_settings_that_did_not_last_fail_even_with_the_metal_bug(self):
         report(self.crashes, "SimMetalHost-1.ips", DELETE_NULL)
         path = events(self.folder)
-        path.write_text("\n".join(line for line in path.read_text().splitlines() if '"main"' not in line))
+        path.write_text(path.read_text().replace('"config": "saved"', '"config": "none"'))
         self.assertEqual(self.check(path), 1)
-
-    def test_a_wrong_count_in_the_model_fails_even_with_the_metal_bug(self):
-        report(self.crashes, "SimMetalHost-1.ips", DELETE_NULL)
-        path = events(self.folder)
-        path.write_text(path.read_text().replace('"modeled": 7', '"modeled": 6'))
-        self.assertEqual(self.check(path), 1)
-
-    def test_settings_that_do_not_come_back_or_did_not_last_fail(self):
-        report(self.crashes, "SimMetalHost-1.ips", DELETE_NULL)
-        for wrong in (('"matched": true', '"matched": false'), ('"earlierLaunches": 1', '"earlierLaunches": 0'),
-                      ('"saved": true', '"saved": false')):
-            path = events(self.folder)
-            path.write_text(path.read_text().replace(*wrong))
-            self.assertEqual(self.check(path), 1, wrong)
+        self.assertEqual(self.check(events(self.folder, "host-start")), 1)
 
     def secrets(self, *paths):
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):

@@ -1,0 +1,45 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
+import XCTest
+
+@testable import GashoCanary
+
+/// What the app has in its bundle (web/dist, from ci/build-web.sh).
+final class BundledPageTests: XCTestCase {
+    private func text(_ path: String) throws -> String {
+        try String(contentsOf: SchemeHandler.bundled.appendingPathComponent(path), encoding: .utf8)
+    }
+
+    func testThePageAndTheAppAreThere() throws {
+        for name in ["index.html", "index.js", "host.mjs", "gasho-gpui.js", "gasho-gpui_bg.wasm"] {
+            let file = SchemeHandler.bundled.appendingPathComponent(name)
+            XCTAssertGreaterThan(try Data(contentsOf: file, options: .mappedIfSafe).count, 0, name)
+        }
+    }
+
+    // 4rtofl/Gasho.iOS#14, condition 7
+
+    func testTheLicensesOfTheFontsAreThere() throws {
+        for (file, holder) in [
+            ("gen-interface-jp-OFL.txt", "Gen Interface JP"),
+            ("liberation-fonts-OFL.txt", "Liberation"),
+            ("noto-emoji-OFL.txt", "Google"),
+        ] {
+            let license = try text("licenses/\(file)")
+            XCTAssertTrue(license.localizedCaseInsensitiveContains("SIL OPEN FONT LICENSE"), file)
+            XCTAssertTrue(license.contains(holder), file)
+        }
+    }
+
+    func testTheLicensesOfTheRestAreThere() throws {
+        // The icons and the parts copied into Gasho.GPUI's source, and the Rust crates it is built with.
+        let copied = try text("licenses/gasho-gpui.txt")
+        XCTAssertTrue(copied.contains("Lucide Icons and Contributors"))
+        XCTAssertTrue(copied.contains("Permission to use, copy, modify, and/or distribute this software"))
+        let crates = try text("licenses/rust-crates.txt")
+        XCTAssertTrue(crates.contains("gpui 0."))
+        XCTAssertTrue(crates.contains("Apache License"))
+    }
+}

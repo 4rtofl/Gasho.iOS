@@ -188,6 +188,16 @@ final class HostPageTests: XCTestCase {
         XCTAssertEqual(name as? String, UIDevice.current.name)
     }
 
+    /// WebKit ended the page's process, as it does for one that takes too much memory: the page is loaded again.
+    func testThePageIsLoadedAgainOnceItsProcessEnded() async throws {
+        let page = try XCTUnwrap(page)
+        try await js("globalThis.before = true; return true;")
+        page.webViewWebContentProcessDidTerminate(page.webView)
+        try await eventually("a new page", within: 30) {
+            (try? await self.js("return connected === true && globalThis.before === undefined")) as? Bool == true
+        }
+    }
+
     // 9
 
     func testAPressedNotificationComesOnceAlsoFromBeforeThePageListened() async throws {
