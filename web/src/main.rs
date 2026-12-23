@@ -21,9 +21,9 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use egpui::{ActiveTheme, Button, ButtonVariant, Icon, IconName, TextInput};
-use gasho_ios_web::screen_scroll;
+use gasho_ios_web::{KeepInView, screen, screen_scroll, window_options};
 use gpui::{
-    App, Context, Entity, FocusHandle, FontFallbacks, FontWeight, SharedString, Window, WindowOptions, div, prelude::*,
+    App, Context, Entity, FocusHandle, FontFallbacks, FontWeight, ScrollHandle, SharedString, Window, div, prelude::*,
     px, relative,
 };
 use serde::{Deserialize, Serialize};
@@ -282,6 +282,8 @@ struct Report<'a> {
 
 struct Poc {
     focus: FocusHandle,
+    scroll: ScrollHandle,
+    in_view: KeepInView,
     input: Entity<TextInput>,
     sent: Vec<SharedString>,
     environment: Environment,
@@ -310,6 +312,7 @@ impl Poc {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let input = cx.new(|cx| TextInput::new(window, cx).placeholder("日本語で入力して「送信」"));
+        let scroll = ScrollHandle::new();
 
         // The memory lines, every second.
         cx.spawn(async move |this, cx| {
@@ -329,6 +332,8 @@ impl Poc {
 
         Self {
             focus,
+            in_view: KeepInView::new(&scroll),
+            scroll,
             input,
             sent: Vec::new(),
             environment: Environment::default(),
@@ -469,18 +474,7 @@ fn section(title: &'static str, cx: &App) -> gpui::Div {
 }
 
 fn value_row(label: &'static str, value: impl Into<SharedString>, cx: &App) -> gpui::Div {
-    div()
-        .flex()
-        .flex_row()
-        .gap_3()
-        .child(
-            div()
-                .w(px(132.))
-                .flex_none()
-                .text_color(cx.theme().text_secondary)
-                .child(label),
-        )
-        .child(div().flex_1().child(value.into()))
+    gasho_ios_web::value_row(label, value, cx.theme().text_secondary)
 }
 
 impl Render for Poc {
@@ -497,8 +491,6 @@ impl Render for Poc {
         }
 
         let theme = cx.theme().clone();
-        let insets = window.insets().effective();
-
         let plugin_elements = self.plugin_elements(cx);
 
         let japanese = JAPANESE
@@ -516,7 +508,10 @@ impl Render for Poc {
         );
 
         let input = section("入力（「送信」で下に足す）", cx)
-            .child(egpui::form::Input::new(&self.input).left_icon(Icon::new(IconName::Search)))
+            .child(self.in_view.wrap(
+                egpui::form::Input::new(&self.input).left_icon(Icon::new(IconName::Search)),
+                self.input.read(cx).is_focused(window),
+            ))
             .child(
                 div().flex().flex_row().gap_2().child(
                     Button::new("send")
@@ -663,41 +658,34 @@ impl Render for Poc {
         let mut font = gpui::font(theme.font_sans.clone());
         font.fallbacks = Some(FontFallbacks::from_fonts(vec![JAPANESE_FONT.to_string()]));
 
-        let root = div()
-            .size_full()
+        let content = div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap_6()
+            .pt_2()
+            .px_5()
+            .pb_10()
+            .child(
+                div()
+                    .text_size(px(22.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("Gasho Canary：WKWebView の GPUI"),
+            )
+            .child(graphics)
+            .child(memory)
+            .child(japanese)
+            .child(emoji)
+            .child(icons)
+            .child(input)
+            .child(plugin)
+            .child(adapters)
+            .child(about);
+        let root = screen(screen_scroll(content).track_scroll(&self.scroll), window)
             .bg(theme.bg)
             .text_color(theme.text_primary)
             .font(font)
-            .line_height(relative(1.5))
-            .pt(insets.top)
-            .pb(insets.bottom)
-            .pl(insets.left)
-            .pr(insets.right)
-            .child(screen_scroll(
-                div()
-                    .w_full()
-                    .flex()
-                    .flex_col()
-                    .gap_6()
-                    .pt_2()
-                    .px_5()
-                    .pb_10()
-                    .child(
-                        div()
-                            .text_size(px(22.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child("Gasho Canary：WKWebView の GPUI"),
-                    )
-                    .child(graphics)
-                    .child(memory)
-                    .child(japanese)
-                    .child(emoji)
-                    .child(icons)
-                    .child(input)
-                    .child(plugin)
-                    .child(adapters)
-                    .child(about),
-            ));
+            .line_height(relative(1.5));
         egpui::focus::root(root, &self.focus, cx)
     }
 }
@@ -762,7 +750,7 @@ fn start_gpui(early: Rc<Early>) {
                         log::error!("gasho-poc: the Japanese font did not load: {error}");
                     }
                     bridge::mark("font-added");
-                    cx.open_window(WindowOptions::default(), move |window, cx| {
+                    cx.open_window(window_options(), move |window, cx| {
                         cx.new(|cx| Poc::new(early, font_load_ms, font_error, window, cx))
                     })
                     .detach_and_log_err(cx);
