@@ -48,8 +48,9 @@ final class HostHTTP: NSObject, URLSessionDataDelegate {
         var response: HTTPURLResponse?
         var body = Data()
         var redirects = 0
-        /// A redirect led to another host name: the cookie does not go out again, even if one leads back.
-        var leftHost = false
+        /// A redirect led where the cookie may not go (`keepsCredentials`): it does not go out again, even if another
+        /// leads back.
+        var lostCredentials = false
         var deadline: Task<Void, Never>?
         var connecting: ConnectWatch?
 
@@ -149,15 +150,15 @@ final class HostHTTP: NSObject, URLSessionDataDelegate {
                 return
             }
             exchange.redirects += 1
-            if url.host()?.lowercased() != response.url?.host()?.lowercased() {
-                exchange.leftHost = true
+            if !Self.keepsCredentials(from: response.url, to: url) {
+                exchange.lostCredentials = true
             }
             var next = request
             next.httpShouldHandleCookies = false
             for name in ["Cookie", "Authorization"] {
                 next.setValue(nil, forHTTPHeaderField: name)
             }
-            if !exchange.leftHost {
+            if !exchange.lostCredentials {
                 let kept = exchange.request.headers.filter { ["cookie", "authorization"].contains($0.name.lowercased()) }
                 Self.put(kept, on: &next)
             }
@@ -235,6 +236,15 @@ final class HostHTTP: NSObject, URLSessionDataDelegate {
     /// The system's words for the error, which name neither the URL nor the headers.
     static func failure(_ error: Error) -> HostFailure {
         HostFailure("接続できません：\(error.localizedDescription)")
+    }
+
+    /// Whether the cookie and the authorization go along with a redirect: only to the same host name, and not from https
+    /// to http, which would send the device's token in the clear.
+    static func keepsCredentials(from: URL?, to: URL) -> Bool {
+        guard let host = from?.host()?.lowercased(), host == to.host()?.lowercased() else {
+            return false
+        }
+        return from?.scheme?.lowercased() != "https" || to.scheme?.lowercased() == "https"
     }
 
     static func put(_ headers: [Header], on request: inout URLRequest) {

@@ -116,6 +116,19 @@ final class HostHTTPTests: XCTestCase {
         XCTAssertEqual(again.values("cookie"), [])
     }
 
+    /// The rule alone, as the test server has no https. That what is left behind once stays so is seen above.
+    func testTheCookieIsLeftBehindFromHTTPSToHTTP() throws {
+        func keeps(_ from: String, _ to: String) throws -> Bool {
+            HostHTTP.keepsCredentials(from: URL(string: from), to: try XCTUnwrap(URL(string: to)))
+        }
+        XCTAssertFalse(try keeps("https://hub.example/a", "http://hub.example/a"))
+        XCTAssertFalse(try keeps("HTTPS://hub.example/a", "HTTP://hub.example:8080/a"))
+        XCTAssertTrue(try keeps("https://hub.example/a", "https://HUB.example/b"))
+        XCTAssertTrue(try keeps("http://hub.example/a", "https://hub.example/a"))
+        XCTAssertTrue(try keeps("http://hub.example/a", "http://hub.example:7742/b"))
+        XCTAssertFalse(try keeps("https://hub.example/a", "https://other.example/a"))
+    }
+
     func testFollowsTenRedirectsAndNoMore() async throws {
         let response = try await get(Server.url("/hops/10"))
         XCTAssertEqual(response.status, 200)
