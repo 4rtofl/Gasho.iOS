@@ -55,7 +55,7 @@ gh run view <run の ID> -R 4rtofl/Gasho.iOS --log-failed
 | job | どこで | すること |
 | --- | --- | --- |
 | `fmt` | Linux | `reuse lint` と `cargo fmt --all --check`。`ci/test_check_events.py`（`ci/check-events.py` が、シミュレーターの Metal の不具合とほかの落ち方を見分けるかの試験） |
-| `web` | Linux | `ci/build-web.sh`：egpui の時計を直した写しを作る（下の「[egpui の時計](#egpui-の時計)」）。プラグインの component（`plugin/`）を wasm32-unknown-unknown に組み、`jco new` で component にし、`jco transpile` で JavaScript に直す。日本語の字体を取る（下の「[字体](#字体)」）。GPUI の画面（`web/`）を Trunk で組む。できたページ（`web/dist`）を Artifact `web-dist` に残す |
+| `web` | Linux | `ci/build-web.sh`：egpui の時計を直した写しを作る（下の「[egpui の時計](#egpui-の時計)」）。プラグインの component（`plugin/`）を wasm32-unknown-unknown に組み、`jco new` で component にし、`jco transpile` で JavaScript に直す。日本語の字体を取る（下の「[字体](#字体)」）。GPUI の画面（`web/`）を Trunk で組む。できたページ（`web/dist`）を Artifact `web-dist` に残す。画面のスクロールの試験（`web/src/lib.rs`）を `cargo test --locked -p gasho-ios-web --lib` で流す：GPUI の試験用の窓で指を動かし、横に動かしても画面が動かないことと、縦に動かすと縦に動くことを、指を離したあとの慣性まで確かめる |
 | `ios` | macOS（Xcode 26） | `web-dist` を `app/web` に置き、XcodeGen（`app/project.yml`）で作ったプロジェクトをシミュレーター向けに組む。`ci/sim-smoke.sh` で起動し、ページが wasm を動かし始めた知らせ（`main`）と、GPUI を起こす前に出す知らせ（プラグインの部品を画面のモデルの木に組んだ数と、Keychain の往復）を待って、`ci/check-events.py` で確かめる。続けて、「GPUI が窓を開いて最初の描画を求めた」知らせ（`gpui-frame`）を待ってから画面を撮る。続けて、ページが合成の事件で自分を触り（`-GashoExercise`。hover・Tab での focus の輪・スクロール）、そのあいだに壊れない（wasm の panic などが出ない）ことを確かめ、もう 1 枚撮る。描けたか（画面の大きさで描いた最初の絵・撮った画面が白くない・WebKit の GPU の process が落ちない）も確かめる。結果を job の要約に書く。画像（`simulator.png`・`simulator-exercised.png`）・殻の知らせ（`events.jsonl`）・ログ・クラッシュの報告（`crash-reports/`）を Artifact `ios-simulator` に残す |
 | `testflight` | macOS（Xcode 26） | main への push と `workflow_dispatch` のときだけ。下の「[TestFlight](#testflight)」の secret がすべてあるときだけ、署名して TestFlight に上げる。無ければ、上げなかったことを job の要約に書いて通る |
 
@@ -97,53 +97,67 @@ egpui が GPUI の時計にそろえた版を出したら、次の手順で外�
 
 ### TestFlight
 
-`testflight` の job は、次の secret がすべてあるときだけ、試作を TestFlight の内部のテストに上げます。Apple の側の準備と secret を置くのは、人が行います。
+main に入るたびに（main への push のたびに）、`testflight` の job が、試作の新しいビルドを TestFlight の内部のテストに上げます。グループ「Canary」は自動配信なので、新しいビルドはテスターに届きます。job が上げるのは、下の表の secret がすべてあるときだけです。Apple の側の準備と secret を置くのは、人が行います。
 
-次は済んでいます（2026-12-23）。bundle ID は、どこでも大文字の A を含めて `org.Artofl.gasho.canary` と書きます（`ci/asc-profile.py` は、大文字と小文字を区別して探します）。
+準備は、次のすべてが済んでいます（2026-12-23）。最初のアップロードは、[ビルド 194](https://github.com/4rtofl/Gasho.Epic/issues/1457#issuecomment-7982861227) です。bundle ID は、どこでも大文字の A を含めて `org.Artofl.gasho.canary` と書きます（`ci/asc-profile.py` は、大文字と小文字を区別して探します）。
 
 - Certificates, Identifiers & Profiles の App ID：`org.Artofl.gasho.canary`（Description は Gasho Canary）
 - App Store Connect の App：名前 Gasho Canary、SKU `gasho-canary`、言語は日本語
 - TestFlight の内部のテストのグループ「Canary」（自動配信は有効）と、テスター 1 人
-- App Store Connect API のチームキー（役割は App Manager）。キーを作る画面で選ぶのは役割だけで、「証明書、ID、プロファイル」へのアクセスを付ける欄はありません。まず App Manager のキーで試し、`ci/asc-profile.py` が断られたら、Admin のキーにするかを利用者が決めます
-
-残りは次の 2 つです。
-
-1. Apple Distribution の証明書を作り、秘密鍵ごと p12 に書き出す（Linux での書き出し方は、下の表のあと）
-2. Gasho.iOS の Actions の secret に、次を置く
+- App Store Connect API のチームキー（役割は App Manager）。`ci/asc-profile.py` が provisioning profile を作るのも、ビルドを上げるのも、この役割で足ります。キーを作る画面で選ぶのは役割だけで、「証明書、ID、プロファイル」へのアクセスを付ける欄はありません
+- Apple Distribution の証明書と、秘密鍵ごと書き出した p12
+- 次の secret
 
 | secret | 中身 |
 | --- | --- |
-| `APPLE_TEAM_ID` | Apple Developer の Team ID。組織の secret に同じ名前で既にあり（Developer ID の署名用）、Gasho.iOS にも渡す |
+| `APPLE_TEAM_ID` | Apple Developer の Team ID。組織の secret（Developer ID の署名と同じもの）から渡る。ほかの 5 つは、Gasho.iOS の Actions の secret に置いてある |
 | `APPLE_ASC_KEY` | API キーの `.p8` の中身（`-----BEGIN PRIVATE KEY-----` から） |
 | `APPLE_ASC_KEY_ID` | API キーの Key ID |
 | `APPLE_ASC_ISSUER_ID` | API キーの Issuer ID |
-| `APPLE_DISTRIBUTION_P12` | Apple Distribution の p12 を base64 にしたもの（Mac では `base64 -i distribution.p12`、Linux では `base64 -w0 distribution.p12`） |
+| `APPLE_DISTRIBUTION_P12` | Apple Distribution の p12 を base64 にしたもの |
 | `APPLE_DISTRIBUTION_PASSWORD` | その p12 のパスワード |
-
-p12 を Linux の openssl で作るときは、Mac の `security import` が読める古い形の暗号を指定します。
-
-```sh
-openssl pkcs12 -export -inkey distribution.key -in distribution.pem -out distribution.p12 \
-  -keypbe PBE-SHA1-3DES -certpbe PBE-SHA1-3DES -macalg sha1
-```
-
-ファイルから読む 2 つは、次のように置きます。
-
-```sh
-gh secret set APPLE_ASC_KEY -R 4rtofl/Gasho.iOS < AuthKey_XXXXXXXXXX.p8
-# Linux では base64 -i を base64 -w0 にする
-gh secret set APPLE_DISTRIBUTION_P12 -R 4rtofl/Gasho.iOS --body "$(base64 -i distribution.p12)"
-```
 
 上げ方（`ci/testflight.sh`）：p12 を、その run だけの keychain に入れます。`ci/asc-profile.py` が、API キーで App Store の provisioning profile を作り直します（profile の secret は置きません）。archive は、Apple Distribution とその profile で手動で署名します（自動の署名は Apple Development の identity を探し、CI にはそれが無いため）。最後に、同じ API キーで書き出して上げます。ビルドの番号は、run の番号と試行の回数から決めます。
 
-secret を置いたら、main で 1 回流して、上がることを確かめます。
+#### p12 を作り直すとき
+
+証明書を作り直したときなどは、次のように p12 を作り、secret を置き直します（Linux か、Windows の Git Bash）。`distribution.key` は証明書の秘密鍵、`distribution.pem` は証明書（PEM）です。
+
+```sh
+P12_PASS=$(openssl rand -hex 16 | tr -d '\r\n'); export P12_PASS
+openssl pkcs12 -export -inkey distribution.key -in distribution.pem -out distribution.p12 \
+  -keypbe PBE-SHA1-3DES -certpbe PBE-SHA1-3DES -macalg sha1 -passout env:P12_PASS
+openssl pkcs12 -in distribution.p12 -noout -passin env:P12_PASS && echo "p12 OK"
+gh secret set APPLE_DISTRIBUTION_P12 -R 4rtofl/Gasho.iOS --body "$(base64 -w0 distribution.p12)"
+gh secret set APPLE_DISTRIBUTION_PASSWORD -R 4rtofl/Gasho.iOS --body "$P12_PASS"
+unset P12_PASS
+```
+
+- パスワードは、手で打たず、上のようにコマンドで作ります（半角の英数字だけになります）。手で打ったパスワードで作った p12 は、CI の Mac の `security import` に `The user name or passphrase you entered is not correct.` と断られ、上の手順で作り直すと通りました。前のパスワードのどこが読めなかったのかは、確かめていません
+- 暗号は、Mac の `security import` が読める古い形（`PBE-SHA1-3DES` と `sha1`）を指定します
+- `APPLE_DISTRIBUTION_P12` と `APPLE_DISTRIBUTION_PASSWORD` は、いつも一緒に置き直します
+
+#### API キーを置き直すとき
+
+`APPLE_ASC_KEY`・`APPLE_ASC_KEY_ID`・`APPLE_ASC_ISSUER_ID` の 3 つを、同じキーのものにそろえます。役割は App Manager にします。
+
+```sh
+gh secret set APPLE_ASC_KEY -R 4rtofl/Gasho.iOS < AuthKey_XXXXXXXXXX.p8
+```
+
+secret を置き直したら、main で 1 回流して、上がることを確かめます。
 
 ```sh
 gh workflow run ci.yml -R 4rtofl/Gasho.iOS --ref main
 ```
 
-API キーの権限が足りないと、`asc-profile.py` が「App Store Connect API refused the key」と書いて落ちます。そのときは、上のとおり、Admin のキーにするかを利用者が決めます。
+#### API キーが断られたとき
+
+App Store Connect API がキーを断ると（HTTP 401 か 403）、`asc-profile.py` が「The App Store Connect API refused the key」と書いて落ちます。App Manager のキーで通っていたので、役割ではなく、次を順に見ます。
+
+1. ログのその文のあとに出る、Apple が返した誤りの文（`Apple's answer:` から）
+2. キーが App Store Connect の Users and Access の Integrations で有効（Active）か（取り消したキーは使えない）
+3. `APPLE_ASC_KEY`・`APPLE_ASC_KEY_ID`・`APPLE_ASC_ISSUER_ID` が、同じキーのものか
 
 ### iPhone で確かめる
 
@@ -151,7 +165,7 @@ TestFlight の内部のテストで iPhone に入れ、次を見ます（[4rtofl
 
 1. 日本語の変換：入力欄で、ローマ字入力とかな入力の両方で、変換の候補・確定・削除・カーソルの移動ができるか。「送信」で下の一覧に入るか
 2. キーボードが出たときに、入力欄が隠れないか（画面を下までスクロールしてから入力欄に触れる）
-3. スクロールと慣性。120Hz（ProMotion）の iPhone で滑らかか
+3. スクロールと慣性。指を縦に動かすと縦に動き、横に動かしても画面が縦に動かないか。120Hz（ProMotion）の iPhone で滑らかか
 4. 描けているか：画面が白くならず、日本語・絵文字・アイコンが出るか。しばらく触っても、画面が消えない（WebKit の GPU の process が落ちない）か。画面の「描画の方式」が WebGPU か WebGL2 か、「WebGPU」の行（使わなかったわけ）、「secure context」と navigator.gpu の有無。シミュレーターでは描けないため（上の「[シミュレーターで描けないとき](#シミュレーターで描けないとき)」）、ここで見ます
 5. 通知と Keychain：「通知を出す」で許可を聞かれ、許すと 1 秒後に通知が出るか。「Keychain」に「書いて読み返した」と出るか
 6. メモリーと起動の時間：画面の「メモリー」（wasm と、アプリの殻の footprint）と「最初の絵」（アプリの起動から最初の絵までの ms）。WebKit の側のメモリーは、アプリからは読めないので、Mac の Safari の Web インスペクター（設定の「Web インスペクタ」を入れ、Mac につなぐ）か Xcode の Instruments で見る
