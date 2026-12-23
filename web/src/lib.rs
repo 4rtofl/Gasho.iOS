@@ -8,8 +8,16 @@
 use gpui::{Div, Stateful, div, prelude::*};
 
 /// The screen's scroll area: `content`, taller than the screen, moves up and down under a finger.
+///
+/// `restrict_scroll_to_axis`: without it, GPUI takes a movement sideways for one down in an area that only scrolls down
+/// (made for a mouse's wheel), so a sideways swipe moved the screen (4rtofl/Gasho.Epic#1562).
 pub fn screen_scroll(content: impl IntoElement) -> Stateful<Div> {
-    div().id("scroll").size_full().overflow_y_scroll().child(content)
+    div()
+        .id("scroll")
+        .size_full()
+        .overflow_y_scroll()
+        .restrict_scroll_to_axis()
+        .child(content)
 }
 
 #[cfg(test)]
