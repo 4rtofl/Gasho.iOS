@@ -9,9 +9,10 @@ its serial number), deletes the profile this script made last time (a profile ca
 have expired or name a revoked certificate), makes a new one, and installs it where Xcode looks. It prints the
 profile's name.
 
-The API key is a team key with the App Manager role. Making a team key offers only a role, with no separate setting for
-access to Certificates, Identifiers & Profiles. When the API refuses (401 or 403), this says so and exits 3: the user
-then decides whether to use an Admin key instead (CONTRIBUTING.md, "TestFlight").
+The API key is a team key with the App Manager role, which is enough for all of this (build 194, 2026-12-23). When the
+API refuses the key (401 or 403), this prints Apple's answer and exits 3. Look then at that answer, at whether the key
+is still active in App Store Connect, and at whether APPLE_ASC_KEY, APPLE_ASC_KEY_ID and APPLE_ASC_ISSUER_ID are all of
+the same key (CONTRIBUTING.md, "TestFlight").
 
   asc-profile.py <bundle ID> <certificate serial (hex)>
 
@@ -155,8 +156,9 @@ def main():
         )
     except Refused as error:
         print(
-            "::error::The App Store Connect API refused the key. If it is a valid App Manager key, the user decides "
-            f"whether to use an Admin key instead (CONTRIBUTING.md, TestFlight); do not switch without asking. {error}",
+            "::error::The App Store Connect API refused the key. The App Manager role is enough, so check that the key "
+            "is still active and that APPLE_ASC_KEY, APPLE_ASC_KEY_ID and APPLE_ASC_ISSUER_ID are of the same key "
+            f"(CONTRIBUTING.md, TestFlight). Apple's answer: {error}",
             file=sys.stderr,
         )
         return 3
