@@ -3,7 +3,8 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """Tests of ci/check-events.py: its telling of the simulator's Metal bug from other crashes (simulator_metal_bug), and
-what its check fails on when the screen is not drawn (check).
+what its check fails on when the screen is not drawn or the settings do not last (check), and its look for tokens in the
+logs (secrets).
 
   python3 -B -I ci/test_check_events.py
 """
@@ -126,17 +127,15 @@ class SimulatorMetalBug(unittest.TestCase):
 
 def events(folder, *names):
     """An events.jsonl with the page started, its early report (7 parts, the Keychain round trip) and more events."""
-    value = "gasho-canary-1"
     lines = [
         {"event": "launched"},
         {"event": "main", "main": {"sinceLaunchMs": 1000, "sinceNavigationMs": 500}},
-        {"event": "keychain-set", "value": value, "status": 0},
-        {"event": "keychain-get", "value": value, "status": 0},
+        {"event": "host-save", "saved": True},
         {
             "event": "report",
             "early": True,
             "plugin": {"returned": 7, "modeled": 7, "error": None},
-            "keychain": {"wrote": value, "read": value, "error": None},
+            "keychain": {"matched": True, "earlierLaunches": 1, "error": None},
         },
     ]
     extra = {
@@ -191,6 +190,28 @@ class Check(unittest.TestCase):
         path = events(self.folder)
         path.write_text(path.read_text().replace('"modeled": 7', '"modeled": 6'))
         self.assertEqual(self.check(path), 1)
+
+    def test_settings_that_do_not_come_back_or_did_not_last_fail(self):
+        report(self.crashes, "SimMetalHost-1.ips", DELETE_NULL)
+        for wrong in (('"matched": true', '"matched": false'), ('"earlierLaunches": 1', '"earlierLaunches": 0'),
+                      ('"saved": true', '"saved": false')):
+            path = events(self.folder)
+            path.write_text(path.read_text().replace(*wrong))
+            self.assertEqual(self.check(path), 1, wrong)
+
+    def secrets(self, *paths):
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            return check_events.secrets(paths)
+
+    def test_a_token_in_a_log_fails(self):
+        clean, dirty = self.folder / "clean.log", self.folder / "dirty.log"
+        clean.write_text("GASHO_EVENT {}\n")
+        dirty.write_text("line\nCookie: gasho_device=gasho-secret-1\n")
+        self.assertEqual(self.secrets(clean), 0)
+        self.assertEqual(self.secrets(clean, dirty), 1)
+
+    def test_a_log_that_is_not_there_fails(self):
+        self.assertEqual(self.secrets(self.folder / "none.log"), 1)
 
 
 if __name__ == "__main__":

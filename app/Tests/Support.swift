@@ -1,0 +1,72 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
+import Foundation
+import XCTest
+
+@testable import GashoCanary
+
+/// ci/test-server.mjs on the Mac, which ci/sim-test.sh starts. The simulator reaches it by two host names.
+enum Server {
+    static let port = 18730
+    /// Stands for the device's token: ci/sim-test.sh looks that nothing logged has it (ci/check-events.py, SECRET).
+    static let cookie = "gasho_device=gasho-secret-device.token"
+
+    static func url(_ path: String, host: String = "127.0.0.1", scheme: String = "http") -> URL {
+        URL(string: "\(scheme)://\(host):\(port)\(path)")!
+    }
+
+    static func socket(_ path: String) -> URL {
+        url(path, scheme: "ws")
+    }
+
+    /// The answer of `/redirect` that leads to `target`.
+    static func redirect(to target: URL, status: Int = 302, host: String = "127.0.0.1") -> URL {
+        var parts = URLComponents(url: url("/redirect", host: host), resolvingAgainstBaseURL: false)!
+        // Encoded whole: `target` may be such a redirect itself.
+        let encoded = target.absoluteString.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!
+        parts.percentEncodedQuery = "status=\(status)&to=\(encoded)"
+        return parts.url!
+    }
+
+    /// How many WebSockets are open at the server.
+    static func openSockets() async throws -> Int {
+        let (data, _) = try await URLSession.shared.data(from: url("/sockets"))
+        return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Int])["open"] ?? -1
+    }
+}
+
+/// What `/echo` got.
+struct Echo: Decodable {
+    let method: String
+    let headers: [[String]]
+    let body: String
+
+    init(_ data: Data) throws {
+        self = try JSONDecoder().decode(Echo.self, from: data)
+    }
+
+    func values(_ name: String) -> [String] {
+        headers.filter { $0[0] == name }.map { $0[1] }
+    }
+}
+
+/// Waits until `condition` holds, and fails when it does not in time.
+@MainActor
+func eventually(
+    _ what: String,
+    within seconds: TimeInterval = 10,
+    file: StaticString = #filePath,
+    line: UInt = #line,
+    _ condition: @MainActor () async throws -> Bool
+) async throws {
+    let deadline = Date().addingTimeInterval(seconds)
+    while Date() < deadline {
+        if try await condition() {
+            return
+        }
+        try await Task.sleep(for: .milliseconds(50))
+    }
+    XCTFail("not within \(seconds) s: \(what)", file: file, line: line)
+}

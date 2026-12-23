@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 4rtofl
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# Runs the tests of Swift's side of `gashoHost` (app/Tests) on an iPhone simulator, after `xcodebuild
+# build-for-testing`. They talk to ci/test-server.mjs on the Mac. Then looks that no token, cookie or setting of theirs
+# is in the app's event log or in the simulator's log of the app and of WebKit (ci/check-events.py --secrets).
+#
+#   sim-test.sh <derived data folder> <output folder>
+#
+# The output folder gets xcodebuild's output (tests.log), the results (tests.xcresult), the logs, and what the tests
+# measured of WKWebView (page-facts.json: app/Tests/HostPageTests.swift).
+set -uo pipefail
+derived="$1"
+mkdir -p "$2"
+out="$(cd "$2" && pwd)"
+here="$(cd "$(dirname "$0")" && pwd)"
+bundle=org.Artofl.gasho.canary
+
+udid=$("$here/sim-device.sh") || exit 1
+node "$here/test-server.mjs" 18730 > "$out/test-server.log" 2>&1 &
+server_pid=$!
+xcrun simctl spawn "$udid" log stream --style compact --level debug \
+  --predicate 'process == "GashoCanary" OR process CONTAINS "WebContent" OR process CONTAINS "Networking"' \
+  > "$out/tests-simulator.log" 2>&1 &
+log_pid=$!
+trap 'kill "$server_pid" "$log_pid" 2>/dev/null || true' EXIT
+
+for _ in $(seq 30); do
+  curl -fs http://127.0.0.1:18730/sockets > /dev/null && break
+  sleep 1
+done
+
+status=0
+xcodebuild test-without-building -xctestrun "$(ls "$derived"/Build/Products/*.xctestrun)" \
+  -destination "id=$udid" -parallel-testing-enabled NO -resultBundlePath "$out/tests.xcresult" \
+  -test-timeouts-enabled YES -maximum-test-execution-time-allowance 120 > "$out/tests.log" 2>&1 || status=1
+# Each test and each failure; everything when no test ran.
+grep -E "^Test Case .*(passed|failed|skipped)|error:|\*\* TEST" "$out/tests.log" || { tail -80 "$out/tests.log"; status=1; }
+
+documents="$(xcrun simctl get_app_container "$udid" "$bundle" data)/Documents"
+cp "$documents/events.jsonl" "$out/tests-events.jsonl" || status=1
+cp "$documents/page-facts.json" "$out/page-facts.json" 2>/dev/null || true
+kill "$log_pid" 2>/dev/null
+python3 -I "$here/check-events.py" --secrets "$out/tests-events.jsonl" "$out/tests-simulator.log" || status=1
+
+{
+  echo "## Swift の試験（app/Tests）"
+  echo
+  echo "通った試験：$(grep -cE '^Test Case .* passed' "$out/tests.log")、落ちた試験：$(grep -cE '^Test Case .* failed' "$out/tests.log")"
+  if [ -f "$out/page-facts.json" ]; then
+    echo
+    echo "シミュレーターの WKWebView で測ったこと："
+    echo
+    echo '```json'
+    cat "$out/page-facts.json"
+    echo
+    echo '```'
+  fi
+} >> "${GITHUB_STEP_SUMMARY:-/dev/stdout}"
+exit $status
