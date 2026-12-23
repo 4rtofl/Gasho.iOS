@@ -8,24 +8,38 @@
 
 mod scroll_stats;
 
-use gpui::{Div, Hsla, ScrollHandle, SharedString, Stateful, Window, WindowOptions, div, prelude::*, px};
+use std::cell::Cell;
+use std::rc::Rc;
+
+use gpui::{
+    Bounds, Div, Hsla, Pixels, ScrollHandle, SharedString, Stateful, Window, WindowOptions, div, point, prelude::*, px,
+};
 
 pub use scroll_stats::{Frame, SCROLL_STOP_MS, ScrollStats, scroll_rows};
 
 /// How the page opens its window.
+///
+/// `inactive_frame_interval`: GPUI draws a window in the background at 30 fps at most, and on the web takes it for one
+/// while `document.hasFocus()` is false. WKWebView says so until the page is touched
+/// (<https://bugs.webkit.org/show_bug.cgi?id=226025>), so the first scroll was not smooth (4rtofl/Gasho.Epic#1572).
 pub fn window_options() -> WindowOptions {
-    WindowOptions::default()
+    WindowOptions {
+        inactive_frame_interval: None,
+        ..WindowOptions::default()
+    }
 }
 
-/// The whole window, with `content` in the part of it that nothing covers.
+/// The whole window, with `content` in the part of it that nothing covers: neither the notch and the home indicator,
+/// nor the keyboard, which GPUI's web platform leaves out of `window.insets()` (it only shrinks the visual viewport).
 pub fn screen(content: impl IntoElement, window: &Window) -> Div {
-    let insets = window.insets().effective();
+    let visible = window.fully_visible_bounds();
+    let whole = window.viewport_size();
     div()
         .size_full()
-        .pt(insets.top)
-        .pb(insets.bottom)
-        .pl(insets.left)
-        .pr(insets.right)
+        .pt(visible.top())
+        .pb((whole.height - visible.bottom()).max(px(0.)))
+        .pl(visible.left())
+        .pr((whole.width - visible.right()).max(px(0.)))
         .child(content)
 }
 
@@ -42,34 +56,87 @@ pub fn screen_scroll(content: impl IntoElement) -> Stateful<Div> {
         .child(content)
 }
 
-/// Keeps a text input of a [`screen_scroll`] in view.
+/// Brings a text input of a [`screen_scroll`] into view when it takes the focus, and when something (the keyboard) then
+/// covers more of the screen. Only then: a finger can still scroll away from it.
 #[derive(Clone)]
 pub struct KeepInView {
-    _scroll: ScrollHandle,
+    scroll: ScrollHandle,
+    /// As of the last frame.
+    seen: Rc<Cell<Seen>>,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Seen {
+    visible: Bounds<Pixels>,
+    focused: bool,
 }
 
 impl KeepInView {
     /// For an input in the area that tracks `scroll`.
     pub fn new(scroll: &ScrollHandle) -> Self {
         Self {
-            _scroll: scroll.clone(),
+            scroll: scroll.clone(),
+            seen: Rc::default(),
         }
     }
 
     /// `input`, as wide as its parent. `focused`: whether it has the focus.
-    pub fn wrap(&self, input: impl IntoElement, _focused: bool) -> Div {
-        div().flex().flex_col().child(input)
+    pub fn wrap(&self, input: impl IntoElement, focused: bool) -> Div {
+        let Self { scroll, seen } = self.clone();
+        div()
+            .flex()
+            .flex_col()
+            .on_children_prepainted(move |children, window, _| {
+                let visible = window.fully_visible_bounds();
+                let before = seen.replace(Seen { visible, focused });
+                let covered = visible.top() > before.visible.top() || visible.bottom() < before.visible.bottom();
+                let Some(input) = children.first() else {
+                    return;
+                };
+                if !focused || (before.focused && !covered) {
+                    return;
+                }
+                let offset = scroll.offset();
+                let y = (offset.y + way_into_view(*input, visible)).clamp(-scroll.max_offset().y, px(0.));
+                if y != offset.y {
+                    scroll.set_offset(point(offset.x, y));
+                    // This frame is laid out at the old offset, and set_offset does not ask for another.
+                    window.on_next_frame(|window, _| window.refresh());
+                }
+            })
+            .child(input)
     }
 }
 
-/// A value the screen shows, after its label.
+/// How far down `input` has to move to be within `visible`, with some room around it.
+fn way_into_view(input: Bounds<Pixels>, visible: Bounds<Pixels>) -> Pixels {
+    let room = px(12.).min((visible.size.height - input.size.height) / 2.).max(px(0.));
+    let above = visible.top() + room - input.top();
+    let below = input.bottom() + room - visible.bottom();
+    if above > px(0.) {
+        above
+    } else if below > px(0.) {
+        -below
+    } else {
+        px(0.)
+    }
+}
+
+/// A value the screen shows, after its label. `min_w_0`: without it, the value is at least as wide as its text on one
+/// line, and goes on past the right edge of the screen instead of wrapping.
 pub fn value_row(label: &'static str, value: impl Into<SharedString>, label_color: Hsla) -> Div {
     div()
         .flex()
         .flex_row()
         .gap_3()
         .child(div().w(px(132.)).flex_none().text_color(label_color).child(label))
-        .child(div().debug_selector(|| "value".into()).flex_1().child(value.into()))
+        .child(
+            div()
+                .debug_selector(|| "value".into())
+                .flex_1()
+                .min_w_0()
+                .child(value.into()),
+        )
 }
 
 #[cfg(test)]

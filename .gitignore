@@ -1,7 +1,7 @@
 /target
 xcuserdata/
 .DS_Store
-# Made by ci/build-web.sh: the plugin turned into JavaScript, the fetched font, and the page the app bundles.
+# Made by ci/build-web.sh: the plugin turned into JavaScript, the fetched fonts, and the page the app bundles.
 /web/plugin/
 /web/fonts/
 /web/dist/

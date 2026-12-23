@@ -35,27 +35,91 @@ pub struct ScrollStats {
 
 impl ScrollStats {
     /// The last scroll in `frames` (in the order they were drawn) that has two frames or more.
-    pub fn of_last_scroll(_frames: &[Frame]) -> Option<Self> {
-        None
+    pub fn of_last_scroll(frames: &[Frame]) -> Option<Self> {
+        let mut end = frames.len();
+        loop {
+            let last = frames[..end].iter().rposition(|frame| frame.moved)?;
+            let mut first = last;
+            for (index, frame) in frames[..last].iter().enumerate().rev() {
+                if !frame.moved {
+                    continue;
+                }
+                // From the end of its drawing: a frame slow to draw is part of the scroll.
+                if frames[first].start - (frame.start + frame.draw) > SCROLL_STOP_MS {
+                    break;
+                }
+                first = index;
+            }
+            if first < last {
+                return Some(Self::of(&frames[first..=last]));
+            }
+            end = first;
+        }
+    }
+
+    /// Of `frames`, two or more.
+    fn of(frames: &[Frame]) -> Self {
+        let intervals = || frames.windows(2).map(|pair| pair[1].start - pair[0].start);
+        let draws = || frames.iter().map(|frame| frame.draw);
+        // The clock's step is 1 ms.
+        let duration = intervals().sum::<f64>().max(1.);
+        Self {
+            frames: frames.len(),
+            fps: (frames.len() - 1) as f64 * 1000. / duration,
+            longest_interval: intervals().fold(0., f64::max),
+            draw_mean: draws().sum::<f64>() / frames.len() as f64,
+            draw_max: draws().fold(0., f64::max),
+        }
     }
 }
 
 /// The rows of the screen's 「スクロール」: `stats` of the last scroll, whether the phone is in Low Power Mode as far as
 /// the shell told, and the part of the screen that nothing covers.
 pub fn scroll_rows(
-    _stats: Option<&ScrollStats>,
-    _low_power: Option<bool>,
-    _visible: Bounds<Pixels>,
-    _screen_height: Pixels,
+    stats: Option<&ScrollStats>,
+    low_power: Option<bool>,
+    visible: Bounds<Pixels>,
+    screen_height: Pixels,
 ) -> [(&'static str, String); 5] {
+    let of_stats = |text: fn(&ScrollStats) -> String| stats.map_or_else(|| "まだ".to_string(), text);
     [
-        "fps",
-        "いちばん長い間隔",
-        "描画の時間",
-        "低電力モード",
-        "見えている範囲",
+        (
+            "fps",
+            of_stats(|stats| format!("{:.1} fps（{} フレーム）", stats.fps, stats.frames)),
+        ),
+        (
+            "いちばん長い間隔",
+            of_stats(|stats| format!("{:.0} ms", stats.longest_interval)),
+        ),
+        (
+            "描画の時間",
+            of_stats(|stats| {
+                format!(
+                    "平均 {:.1} ms・最大 {:.0} ms（CPU の分だけ。GPU の分は入らない）",
+                    stats.draw_mean, stats.draw_max
+                )
+            }),
+        ),
+        (
+            "低電力モード",
+            match low_power {
+                Some(true) => "オン（WebKit の上限は約 30 fps）",
+                Some(false) => "オフ（WebKit の上限は約 60 fps）",
+                None => "まだ",
+            }
+            .to_string(),
+        ),
+        (
+            "見えている範囲",
+            format!(
+                "高さ {:.0} px（上 {:.0}〜下 {:.0}、画面の高さ {:.0}）",
+                f32::from(visible.size.height),
+                f32::from(visible.top()),
+                f32::from(visible.bottom()),
+                f32::from(screen_height)
+            ),
+        ),
     ]
-    .map(|label| (label, "まだ".to_string()))
 }
 
 #[cfg(test)]

@@ -4,7 +4,7 @@
 # SPDX-License-Identifier: MPL-2.0
 
 # Builds the page the shell bundles into web/dist: the plugin's component (plugin/, a core module for
-# wasm32-unknown-unknown wrapped by `jco new` and turned into JavaScript by `jco transpile`), the Japanese font
+# wasm32-unknown-unknown wrapped by `jco new` and turned into JavaScript by `jco transpile`), the fonts
 # (ci/fetch-font.sh), and the GPUI module with Trunk. Needs Rust (rust-toolchain.toml), trunk and jco (JCO, the command
 # to run it; `npx --yes @bytecodealliance/jco@<version>` by default).
 #

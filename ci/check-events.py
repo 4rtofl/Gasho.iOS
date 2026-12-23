@@ -341,7 +341,7 @@ def check(path, screenshots, log, crash_folder=None):
             f"- secure context：{shown.get('secureContext')}（navigator.gpu：{shown.get('webgpu')}、"
             f"crossOriginIsolated：{shown.get('crossOriginIsolated')}）",
             f"- wasm のメモリー：{shown.get('wasmMemoryBytes')} B",
-            f"- 字体の読み込み：{round(shown.get('fontLoadMs') or 0)} ms",
+            f"- フォントの読み込み：{round(shown.get('fontLoadMs') or 0)} ms",
             f"- WebGPU を使わなかったわけ：{shown.get('webgpuError') or 'なし'}",
         ]
         console = shown.get("console") or []

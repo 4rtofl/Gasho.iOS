@@ -8,9 +8,9 @@
 //! One screen of EGPUI's components, the same things as the native proof of concept (4rtofl/gpui-mobile, `poc/egpui`)
 //! so the two can be compared on a phone: Japanese text, emoji, EGPUI's icons, typing Japanese into a `TextInput`, and
 //! memory. It also shows what decides whether this shape can work on iOS: the graphics backend, whether the page is a
-//! secure context, the wasm memory and the time from the app's launch to the first frame. Below them, it draws the
-//! tree of parts a plugin's WIT component returns (plugin/), and it writes a value to the Keychain and reads it back
-//! through the shell.
+//! secure context, the wasm memory, the time from the app's launch to the first frame, and how smoothly the screen last
+//! scrolled. Below them, it draws the tree of parts a plugin's WIT component returns (plugin/), and it writes a value
+//! to the Keychain and reads it back through the shell.
 //!
 //! The page talks to the shell only through `web/index.js` (`globalThis.gashoPoc`), which posts the four messages the
 //! shell accepts: a notification, the Keychain, the first frame, and the values shown here.
@@ -21,10 +21,12 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use egpui::{ActiveTheme, Button, ButtonVariant, Icon, IconName, TextInput};
-use gasho_ios_web::{KeepInView, screen, screen_scroll, window_options};
+use gasho_ios_web::{
+    Frame, KeepInView, SCROLL_STOP_MS, ScrollStats, screen, screen_scroll, scroll_rows, window_options,
+};
 use gpui::{
-    App, Context, Entity, FocusHandle, FontFallbacks, FontWeight, ScrollHandle, SharedString, Window, div, prelude::*,
-    px, relative,
+    App, Context, Entity, FocusHandle, FontWeight, Pixels, ScrollHandle, SharedString, Window, div, prelude::*, px,
+    relative,
 };
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::{JsCast, JsValue};
@@ -44,7 +46,8 @@ mod bridge {
         #[wasm_bindgen(js_namespace = gashoPoc)]
         pub fn mark(name: &str);
 
-        /// The bytes of the Japanese font the app bundles (a `Uint8Array`), fetched from the app's custom scheme.
+        /// The bytes of the fonts the app bundles (an array of `Uint8Array`), fetched from the app's custom scheme.
+        /// Only once: the page does not keep them.
         #[wasm_bindgen(js_namespace = gashoPoc, js_name = fontData)]
         pub fn font_data() -> js_sys::Promise;
 
@@ -76,6 +79,20 @@ mod bridge {
         /// The shell's own memory, as it last pushed it to the page (empty until it has).
         #[wasm_bindgen(js_namespace = gashoPoc, js_name = shellMemory)]
         pub fn shell_memory() -> String;
+
+        /// Whether the phone is in Low Power Mode, as the shell last pushed it (`None` until it has).
+        #[wasm_bindgen(js_namespace = gashoPoc, js_name = lowPower)]
+        pub fn low_power() -> Option<bool>;
+
+        /// Tells the page that GPUI draws this animation frame, and whether the screen moved since the one before. The
+        /// page times the frames of a scroll.
+        #[wasm_bindgen(js_namespace = gashoPoc)]
+        pub fn drew(moved: bool);
+
+        /// The frames of the scrolls since the last call, once the screen has not moved for `stop_ms` (else none):
+        /// three numbers each, as in [`gasho_ios_web::Frame`].
+        #[wasm_bindgen(js_namespace = gashoPoc, js_name = takeScrollFrames)]
+        pub fn take_scroll_frames(stop_ms: f64) -> js_sys::Float64Array;
     }
 }
 
@@ -100,8 +117,9 @@ const ICONS: [IconName; 6] = [
     IconName::Timer,
 ];
 
-/// The Japanese font the app bundles (ci/fetch-font.sh), used where EGPUI's Geist has no glyph.
-const JAPANESE_FONT: &str = "Noto Sans JP";
+/// The font the app bundles in three weights (ci/fetch-font.sh), the one of Gasho's desktop app (4rtofl/Gasho.GPUI,
+/// src/ui/fonts.rs). It has both the Latin letters and the Japanese.
+const FONT: &str = "Gen Interface JP";
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -284,6 +302,10 @@ struct Poc {
     focus: FocusHandle,
     scroll: ScrollHandle,
     in_view: KeepInView,
+    /// Where the screen was scrolled to in the last frame.
+    drawn_at: Pixels,
+    scroll_stats: Option<ScrollStats>,
+    low_power: Option<bool>,
     input: Entity<TextInput>,
     sent: Vec<SharedString>,
     environment: Environment,
@@ -314,13 +336,17 @@ impl Poc {
         let input = cx.new(|cx| TextInput::new(window, cx).placeholder("日本語で入力して「送信」"));
         let scroll = ScrollHandle::new();
 
-        // The memory lines, every second.
+        // The memory lines, and the last scroll's once it has stopped, every second.
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(Duration::from_secs(1)).await;
                 let updated = this.update(cx, |this, cx| {
                     this.wasm_memory_bytes = wasm_memory_bytes();
                     this.shell_memory = bridge::shell_memory().into();
+                    this.low_power = bridge::low_power();
+                    if let Some(stats) = ScrollStats::of_last_scroll(&take_scroll_frames()) {
+                        this.scroll_stats = Some(stats);
+                    }
                     cx.notify();
                 });
                 if updated.is_err() {
@@ -334,6 +360,9 @@ impl Poc {
             focus,
             in_view: KeepInView::new(&scroll),
             scroll,
+            drawn_at: px(0.),
+            scroll_stats: None,
+            low_power: None,
             input,
             sent: Vec::new(),
             environment: Environment::default(),
@@ -490,6 +519,11 @@ impl Render for Poc {
             window.on_next_frame(move |_, cx| this.update(cx, |this, cx| this.after_first_frame(cx)));
         }
 
+        // At the ends of the content, a fling leaves the offset past them until the layout.
+        let at = self.scroll.offset().y.clamp(-self.scroll.max_offset().y, px(0.));
+        bridge::drew(at != self.drawn_at);
+        self.drawn_at = at;
+
         let theme = cx.theme().clone();
         let plugin_elements = self.plugin_elements(cx);
 
@@ -526,6 +560,18 @@ impl Render for Poc {
                     .enumerate()
                     .map(|(i, text)| div().child(format!("{}. {text}", i + 1))),
             );
+
+        let scrolling = scroll_rows(
+            self.scroll_stats.as_ref(),
+            self.low_power,
+            window.fully_visible_bounds(),
+            window.viewport_size().height,
+        )
+        .into_iter()
+        .fold(
+            section("スクロール（止めると、そのあいだの値が出る）", cx),
+            |el, (label, value)| el.child(value_row(label, value, cx)),
+        );
 
         let environment = &self.environment;
         let first_frame = match &self.first_frame {
@@ -571,10 +617,10 @@ impl Render for Poc {
             ))
             .child(value_row("最初の絵", first_frame, cx))
             .child(value_row(
-                "字体の読み込み",
+                "フォントの読み込み",
                 match &self.font_error {
                     Some(error) => format!("失敗：{error}"),
-                    None => format!("{JAPANESE_FONT}・{:.0} ms", self.font_load_ms),
+                    None => format!("{FONT} の 3 つの太さ・{:.0} ms", self.font_load_ms),
                 },
                 cx,
             ));
@@ -647,16 +693,17 @@ impl Render for Poc {
                             .left_icon(Icon::new(IconName::Bell).size(px(16.)))
                             .on_click(cx.listener(|this, _, _, cx| this.notify(cx))),
                     )
-                    .children(self.notification.clone()),
+                    .children(
+                        self.notification
+                            .clone()
+                            .map(|text| div().flex_1().min_w_0().child(text)),
+                    ),
             );
 
         let about = div()
             .text_size(px(12.))
             .text_color(theme.text_muted)
             .child("gpui 0.3.0（Web・1 スレッド）・egpui 0.3.5・Gasho.iOS の試作（4rtofl/Gasho.iOS#2）");
-
-        let mut font = gpui::font(theme.font_sans.clone());
-        font.fallbacks = Some(FontFallbacks::from_fonts(vec![JAPANESE_FONT.to_string()]));
 
         let content = div()
             .w_full()
@@ -672,6 +719,7 @@ impl Render for Poc {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child("Gasho Canary：WKWebView の GPUI"),
             )
+            .child(scrolling)
             .child(graphics)
             .child(memory)
             .child(japanese)
@@ -684,10 +732,23 @@ impl Render for Poc {
         let root = screen(screen_scroll(content).track_scroll(&self.scroll), window)
             .bg(theme.bg)
             .text_color(theme.text_primary)
-            .font(font)
+            .font_family(theme.font_sans.clone())
             .line_height(relative(1.5));
         egpui::focus::root(root, &self.focus, cx)
     }
+}
+
+/// The frames of the scrolls since the last call, once the screen has stopped.
+fn take_scroll_frames() -> Vec<Frame> {
+    let numbers = bridge::take_scroll_frames(SCROLL_STOP_MS).to_vec();
+    numbers
+        .chunks_exact(3)
+        .map(|frame| Frame {
+            start: frame[0],
+            draw: frame[1],
+            moved: frame[2] != 0.,
+        })
+        .collect()
 }
 
 /// The size of this module's linear memory.
@@ -728,26 +789,36 @@ fn start_gpui(early: Rc<Early>) {
             bridge::mark("graphics-ready");
             egpui::init(cx);
             cx.set_global(egpui::Theme::light());
-            // The Japanese font comes from the app's custom scheme; index.js started fetching it with the page.
+            // The fonts come from the app's custom scheme; index.js started fetching them with the page.
             let started = bridge::now();
-            let font = JsFuture::from(bridge::font_data());
+            let fonts = JsFuture::from(bridge::font_data());
             cx.spawn(async move |cx| {
-                let font = font.await;
+                let fonts = fonts.await;
                 let font_load_ms = bridge::now() - started;
                 bridge::mark("font-loaded");
                 cx.update(|cx| {
-                    let font_error = match font {
-                        Ok(bytes) => {
-                            let bytes = js_sys::Uint8Array::new(&bytes).to_vec();
+                    let font_error = match fonts {
+                        Ok(files) => {
+                            let files: Vec<Cow<'static, [u8]>> = js_sys::Array::from(&files)
+                                .iter()
+                                .map(|bytes| Cow::Owned(js_sys::Uint8Array::new(&bytes).to_vec()))
+                                .collect();
                             cx.text_system()
-                                .add_fonts(vec![Cow::Owned(bytes)])
+                                .add_fonts(files)
                                 .err()
                                 .map(|error| format!("{error:#}"))
                         }
                         Err(error) => Some(js_error(&error)),
                     };
-                    if let Some(error) = &font_error {
-                        log::error!("gasho-poc: the Japanese font did not load: {error}");
+                    match &font_error {
+                        // Without them, the text stays in egpui's Geist.
+                        Some(error) => log::error!("gasho-poc: the fonts did not load: {error}"),
+                        None => {
+                            // Both the page's text and egpui's components.
+                            let mut theme = egpui::Theme::light();
+                            theme.font_sans = FONT.into();
+                            cx.set_global(theme);
+                        }
                     }
                     bridge::mark("font-added");
                     cx.open_window(window_options(), move |window, cx| {

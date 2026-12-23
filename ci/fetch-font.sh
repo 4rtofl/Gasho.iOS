@@ -3,18 +3,19 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-# Fetches the Japanese font the app bundles, and its license, into <folder> (web/fonts): Noto Sans JP Regular from
-# notofonts/noto-cjk at the commit of its tag Sans2.004, checked against the SHA-256 below. The font is not kept in
-# git, so that the repository does not grow by 4.5 MB with each version (CONTRIBUTING.md, "字体").
+# Fetches the fonts the app bundles, and their license, into <folder> (web/fonts): Gen Interface JP v0.8.0
+# (yamatoiizuka/gen-interface-jp) in Regular, Medium and SemiBold, the files of Gasho's desktop app, from
+# 4rtofl/Gasho.GPUI at the commit below (the font's own release is one zip of 59 MB), checked against the SHA-256 below.
+# The fonts are not kept in git, so that the repository does not grow by 18 MB with each version (CONTRIBUTING.md,
+# "フォント").
 #
 #   fetch-font.sh <folder>
 set -euo pipefail
 dest="$1"
 mkdir -p "$dest"
 
-# notofonts/noto-cjk, tag Sans2.004 (2022-01-27).
-commit=523d033d6cb47f4a80c58a35753646f5c3608a78
-base="https://raw.githubusercontent.com/notofonts/noto-cjk/$commit"
+commit=eb28ba8bb512405dc2b5cc6b28b87b33791edf2f
+base="https://raw.githubusercontent.com/4rtofl/Gasho.GPUI/$commit/assets"
 
 fetch() {
   local path="$1" name="$2" sha256="$3"
@@ -22,9 +23,13 @@ fetch() {
   echo "$sha256  $dest/$name" | sha256sum -c -
 }
 
-# The subset for Japanese (CFF outlines, 4.5 MB): the same glyphs as the full font for Japanese text.
-fetch Sans/SubsetOTF/JP/NotoSansJP-Regular.otf NotoSansJP-Regular.otf \
-  dff723ba59d57d136764a04b9b2d03205544f7cd785a711442d6d2d085ac5073
+# Both the Latin letters and the Japanese, 6.2 MB each.
+fetch fonts/GenInterfaceJP-Regular.ttf GenInterfaceJP-Regular.ttf \
+  45fd1233db5c0030c65e09b84ee521fce6e828b3ccedcdc93709d291aabc5988
+fetch fonts/GenInterfaceJP-Medium.ttf GenInterfaceJP-Medium.ttf \
+  a4d51b49fa38764b9a71948639421f0f776b1b07deef4677b78caecb397cd8ff
+fetch fonts/GenInterfaceJP-SemiBold.ttf GenInterfaceJP-SemiBold.ttf \
+  44aac48314c57099ef821b5b63d6594b62e3295accefe7cdc70152509500aaec
 # SIL Open Font License 1.1, which the font asks to go with it.
-fetch LICENSE NotoSansJP-OFL.txt \
-  6a73f9541c2de74158c0e7cf6b0a58ef774f5a780bf191f2d7ec9cc53efe2bf2
+fetch licenses/gen-interface-jp-OFL.txt GenInterfaceJP-OFL.txt \
+  01c53a388c44235eb340c6f548142fab1703fa44efcc85a098e54cf534c9f2ab
