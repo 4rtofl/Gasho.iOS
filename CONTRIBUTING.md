@@ -155,6 +155,8 @@ gh workflow run ci.yml -R 4rtofl/Gasho.iOS --ref <ブランチ> -f skip_ios=true
 
 飛ばすのは、直してすぐ iPhone で見たいときだけにします。飛ばした分は、PR の `ios` の job で確かめます。
 
+必須のチェックは、どの run のものかに関わらず、コミットに付いた job の名前で決まり、飛ばした job も通った扱いになります。手で流した run の結果で PR がマージできるようにならないよう、PR より確かめることの少ない job は、別の名前にしています（飛ばした `ios` は `ios (skipped)`、手で流したときの `fmt` は `fmt (by hand)`）。
+
 #### 使う Mac
 
 `testflight` は、Intel の Mac（`macos-26-intel`）で流します。arm64 の Mac（`macos-26`）は、待ちが長く、15 分待っても割り当てられずに job が落ちることがあるためです（2026-12-24 の run 51474431821）。Xcode の既定は、どちらも 26.6 です。

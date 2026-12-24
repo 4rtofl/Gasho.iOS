@@ -33,9 +33,12 @@ concurrency:
   group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# fmt, web and ios are required checks, by name, of the commit whichever run made them. So a job that checks less than a
+# pull request's has another name: a skipped `ios` would count as passed, and so would the `fmt` of a run by hand, which
+# only warns of a Gasho.GPUI that is not on its main.
 jobs:
   fmt:
-    name: fmt
+    name: ${{ github.event_name == 'workflow_dispatch' && 'fmt (by hand)' || 'fmt' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -121,7 +124,7 @@ jobs:
   # (app/Tests, ci/sim-test.sh). Then, started there, the page must load and start the wasm module (ci/sim-smoke.sh,
   # ci/check-events.py). The screenshot and the logs are kept as an Artifact.
   ios:
-    name: ios
+    name: ${{ inputs.skip_ios && 'ios (skipped)' || 'ios' }}
     needs: web
     # `inputs` is empty but when run by hand: every pull request and every push to main has this job.
     if: ${{ !inputs.skip_ios }}
