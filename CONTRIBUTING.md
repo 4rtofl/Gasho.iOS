@@ -71,10 +71,11 @@ gh run view <run の ID> -R 4rtofl/Gasho.iOS --log-failed
 - 設定の JSON・`cookie` のヘッダー・応答には、端末のトークンが入る。`EventLog` とログには、種類と結果だけを書き、値・ヘッダー・URL を書かない。CI は、試験と見本のトークンに入れた `gasho-secret` を、`events.jsonl` とシミュレーターのログから探し、あれば落とす（`ci/check-events.py --secrets`）
 - 接続の時間の制限：`URLSession` は、接続できたことを知らせない。1 秒（制限が 2 秒より短ければその半分）たっても応答が始まらないときだけ、同じ相手に TCP でもう 1 本つなぎ、制限までにそれもつながらなければ、`http` を reject する（`HostHTTP.swift` の `ConnectWatch`）
 - WebSocket：アプリが裏に回ると、1 秒待ってから閉じ、前に戻ったときに `close`（1006）をページに渡す。iOS は、裏のアプリのソケットを知らせずに止めるため
-- `navigator.clipboard`：ページの側で差し替え、`UIPasteboard` につなぐ。WebKit のものは、指の操作を処理しているあいだしか使えず、読むときには WebKit のボタンも出るため
+- `navigator.clipboard`：ページの側で差し替え、`UIPasteboard` につなぐ。WebKit のものは、指の操作のすぐあとでないと、読むのも書くのも断られるため（`NotAllowedError`。シミュレーターで測った）
+- `document.hasFocus()`：ページの側で差し替え、画面が見えているあいだは `true` を返す。WKWebView は、指で触るまで `false` を返し、GPUI はそれを「使っていないウィンドウ」とみなすため（同じく測った）
 - リンク：`window.open` と、`gasho://app` の外へ移る操作は、ページを動かさず、`http`・`https`・`mailto` だけを iPhone の既定のアプリで開く（`PageView.swift`・`PageLinks.swift`）
 
-試験は 2 つに分けています。`web/host.test.mjs` は、WebKit の代わりを置いて、ページの側だけを Node で確かめます（手元でも `node --test web/host.test.mjs` で流せます）。`app/Tests` は、シミュレーターのアプリの中で動く XCTest で、Mac の側で立てた `ci/test-server.mjs` を相手に、通信・設定・ファイルと、WKWebView の中のページから Swift までを確かめます。通知を押す操作と、写真・ファイル・共有の画面は、実機で見ます（下の「[iPhone で確かめる](#iphone-で確かめる)」）。
+試験は 2 つに分けています。`web/host.test.mjs` は、WebKit の代わりを置いて、ページの側だけを Node で確かめます（手元でも `node --test web/host.test.mjs` で流せます）。`app/Tests` は、シミュレーターのアプリの中で動く XCTest で、Mac の側で立てた `ci/test-server.mjs` を相手に、通信・設定・ファイルと、WKWebView の中のページから Swift までを確かめます。WebKit がそのままで返す値（上の 2 つ）は、試験のたびに測り、job の要約に出します。通知を押す操作と、写真・ファイル・共有の画面は、実機で見ます（下の「[iPhone で確かめる](#iphone-で確かめる)」）。
 
 ### シミュレーターで描けないとき
 

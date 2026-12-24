@@ -39,7 +39,7 @@ const VERSION = 1;
 
 /**
  * Asks the shell for the device's name and the saved settings, and gives the host the app is to find at
- * `globalThis.gashoHost`. Also has `navigator.clipboard` go through the shell. Rejects outside the app, and when the
+ * `globalThis.gashoHost`. Also has `navigator.clipboard` go through the shell, and `document.hasFocus()` follow whether the page is in sight. Rejects outside the app, and when the
  * settings cannot be read: an app started without them would have the person register again, over the ones there.
  *
  * `onReady()` and `onFailed(message)` are the page's own, for when the app says it drew its first screen or stopped.
@@ -82,6 +82,7 @@ export async function connectHost({
   const started = await post({ type: "start" });
   let config = started.config ?? null;
   shareClipboard(post);
+  focusWhileVisible();
 
   return {
     version: VERSION,
@@ -157,8 +158,8 @@ export async function connectHost({
 }
 
 /**
- * Puts a `navigator.clipboard` over UIPasteboard in place of WebKit's, which writes and reads only while it handles a
- * finger's tap or a key, and shows a button of its own to paste (CONTRIBUTING.md, 「gashoHost」). Only what
+ * Puts a `navigator.clipboard` over UIPasteboard in place of WebKit's, which refuses to write and to read
+ * (NotAllowedError) but shortly after a finger's tap or a key (CONTRIBUTING.md, 「gashoHost」). Only what
  * gpui_platform_web calls: `writeText` and `read`, and `readText`.
  */
 function shareClipboard(post) {
@@ -189,5 +190,16 @@ function shareClipboard(post) {
         return item ? (await item.getType("text/plain")).text() : "";
       },
     },
+  });
+}
+
+/**
+ * WebKit gives the page the focus only once a finger has touched it, and GPUI takes a page without it for a window that
+ * is not in use. An iPhone's app has no other window: it is in use for as long as it is in sight.
+ */
+function focusWhileVisible() {
+  Object.defineProperty(document, "hasFocus", {
+    configurable: true,
+    value: () => document.visibilityState === "visible",
   });
 }
