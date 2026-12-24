@@ -57,7 +57,7 @@ gh run view <run の ID> -R 4rtofl/Gasho.iOS --log-failed
 | `fmt` | Linux | `reuse lint`。`ci/test_check_events.py`（`ci/check-events.py` が、シミュレーターの Metal の不具合とほかの落ち方を見分けるか、wasm が動き始めないときとログに秘密が出たとき、`Documents` に記録のほかのものがあるときに落ちるかの試験）。`ci/gpui-on-main.sh`：固定した Gasho.GPUI のコミットが、Gasho.GPUI の main にあるか（下の「[組み込む Gasho.GPUI](#組み込む-gashogpui)」） |
 | `web` | Linux | `node --test web/host.test.mjs`：`gashoHost` のページの側の試験（下の「[gashoHost](#gashohost)」）。固定したコミットの Gasho.GPUI を取り（`ci/fetch-gpui.sh`）、アプリを wasm32 に組み、ページとライセンスの文を合わせて `web/dist` にする（`ci/build-web.sh`）。`web/dist` を Artifact `web-dist` に残す。できたページを Chromium（402×874）で開き、登録の画面・セッションの一覧・止まったときの画面を確かめる（`ci/check-page.mjs`）。画像を Artifact `web-shots` に残す |
 | `ios` | macOS（Xcode 26） | `web-dist` を `app/web` に置き、XcodeGen（`app/project.yml`）で作ったプロジェクトをシミュレーター向けに組む。`ci/sim-test.sh` で、`app/Tests` の試験（`gashoHost` の Swift の側と、アプリに入っているページとライセンスの文）を流す。`ci/sim-smoke.sh` でアプリを起動し、ページが wasm を動かし始め、試験が Keychain に残した設定を読めたことを、`ci/check-events.py` で確かめる。最初の画面を描いたか・止まらなかったかも見るが、シミュレーターの Metal の不具合のときは warning にする（下の「[シミュレーターで描けないとき](#シミュレーターで描けないとき)」）。結果を job の要約に書く。画像（`simulator.png`）・アプリの記録（`events.jsonl`）・ログ・クラッシュの報告（`crash-reports/`）・Swift の試験の結果（`tests.log`・`tests.xcresult`）を Artifact `ios-simulator` に残す |
-| `testflight` | macOS（Xcode 26） | main への push と `workflow_dispatch` のときだけ。下の「[TestFlight](#testflight)」の secret がすべてあるときだけ、署名して TestFlight に上げる。無ければ、上げなかったことを job の要約に書いて通る |
+| `testflight` | macOS（Xcode 26、Intel） | main への push と `workflow_dispatch` のときだけ。`web` と `ios` が通ってから流れる（手で流すときだけ、`ios` を飛ばせる）。下の「[TestFlight](#testflight)」の secret がすべてあるときだけ、署名して TestFlight に上げる。無ければ、上げなかったことを job の要約に書いて通る |
 
 Swift の側（`app/Sources`）は、したことと結果を、アプリの `Documents/events.jsonl` に 1 行 1 つの JSON で書きます（`EventLog.swift`）。`at` は、アプリの起動からの ms です。起動の速さは、`host-running`（wasm が動き始めた）と `host-ready`（最初の画面を描いた）の `at` で比べます。端末のトークン・Cookie・設定の中身・会話の文は書きません。
 
@@ -123,7 +123,7 @@ GPUI の見本の画面と、プラグインの部品（component）を同じ We
 
 ### TestFlight
 
-main に入るたびに（main への push のたびに）、`testflight` の job が、新しいビルドを TestFlight の内部のテストに上げます。グループ「Canary」は自動配信なので、新しいビルドはテスターに届きます。job が上げるのは、下の表の secret がすべてあるときだけです。Apple の側の準備と secret を置くのは、人が行います。
+main に入るたびに（main への push のたびに）、`web` と `ios` が通ると、`testflight` の job が、新しいビルドを TestFlight の内部のテストに上げます。グループ「Canary」は自動配信なので、新しいビルドはテスターに届きます。job が上げるのは、下の表の secret がすべてあるときだけです。Apple の側の準備と secret を置くのは、人が行います。
 
 準備は、次のすべてが済んでいます（2026-12-23）。最初のアップロードは、[ビルド 194](https://github.com/4rtofl/Gasho.Epic/issues/1457#issuecomment-7982861227) です。bundle ID は、どこでも大文字の A を含めて `org.Artofl.gasho.canary` と書きます（`ci/asc-profile.py` は、大文字と小文字を区別して探します）。
 
@@ -144,6 +144,22 @@ main に入るたびに（main への push のたびに）、`testflight` の jo
 | `APPLE_DISTRIBUTION_PASSWORD` | その p12 のパスワード |
 
 上げ方（`ci/testflight.sh`）：p12 を、その run だけの keychain に入れます。`ci/asc-profile.py` が、API キーで App Store の provisioning profile を作り直します（profile の secret は置きません）。archive は、Apple Distribution とその profile で手動で署名します（自動の署名は Apple Development の identity を探し、CI にはそれが無いため）。最後に、同じ API キーで書き出して上げます。ビルドの番号は、run の番号と試行の回数から決めます。
+
+#### main に入る前のものを、iPhone で試すとき
+
+ブランチを指して手で流すと、そのブランチのビルドが上がります。`skip_ios=true` を付けると、`ios` の job（Swift の試験と、シミュレーターでの起動）を飛ばし、`web` が通ったら上げます。付けなければ、main と同じく、`ios` も通ってから上げます。
+
+```sh
+gh workflow run ci.yml -R 4rtofl/Gasho.iOS --ref <ブランチ> -f skip_ios=true
+```
+
+飛ばすのは、直してすぐ iPhone で見たいときだけにします。飛ばした分は、PR の `ios` の job で確かめます。
+
+#### 使う Mac
+
+`testflight` は、Intel の Mac（`macos-26-intel`）で流します。arm64 の Mac（`macos-26`）は、待ちが長く、15 分待っても割り当てられずに job が落ちることがあるためです（2026-12-24 の run 51474431821）。Xcode の既定は、どちらも 26.6 です。
+
+App Store Connect は、2027 年 4 月から、iOS 27 の SDK（Xcode 27 以降）で組んだアプリだけを受け付けます。Xcode 27 の入ったランナーは arm64 にしか無いので、それまでに arm64 の Mac に戻します。
 
 #### p12 を作り直すとき
 

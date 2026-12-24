@@ -16,8 +16,13 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
-  # Run by hand on main to upload to TestFlight, for one, once the secrets are in.
+  # Run by hand to upload a branch's build to TestFlight, or main's again.
   workflow_dispatch:
+    inputs:
+      skip_ios:
+        description: シミュレーターの確かめ（ios）を飛ばして、web が通ったら TestFlight に上げる
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -118,6 +123,8 @@ jobs:
   ios:
     name: ios
     needs: web
+    # `inputs` is empty but when run by hand: every pull request and every push to main has this job.
+    if: ${{ !inputs.skip_ios }}
     runs-on: macos-26
     timeout-minutes: 40
     env:
@@ -166,8 +173,15 @@ jobs:
   testflight:
     name: testflight
     needs: [web, ios]
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
-    runs-on: macos-26
+    # A job that needs a skipped one is skipped too, unless its `if` has a status function: hence `!cancelled()`, and the
+    # results by name. `ios` may be missing only when run by hand with skip_ios.
+    if: >-
+      !cancelled() && needs.web.result == 'success' &&
+      (needs.ios.result == 'success' || (inputs.skip_ios && needs.ios.result == 'skipped')) &&
+      (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main'))
+    # Intel: the arm64 Macs are waited for long, and at times are not given out at all, which fails the job after 15
+    # minutes. Xcode 27 comes only on the arm64 ones: back to those once uploads need it (the iOS 27 SDK, April 2027).
+    runs-on: macos-26-intel
     timeout-minutes: 40
     env:
       XCODEGEN_VERSION: 2.49.1
