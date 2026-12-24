@@ -13,6 +13,8 @@ import XCTest
 @MainActor
 private final class Phone {
     var allowed = false
+    /// Thrown in place of an answer.
+    var error: Error?
     var asked = 0
     var badge = 0
     var posted: [UNNotificationRequest] = []
@@ -21,6 +23,9 @@ private final class Phone {
         HostNotifications.System(
             ask: {
                 self.asked += 1
+                if let error = self.error {
+                    throw error
+                }
                 return self.allowed
             },
             add: { self.posted.append($0) },
@@ -267,6 +272,42 @@ final class HostPageTests: XCTestCase {
         XCTAssertEqual(phone.asked, 1)
         XCTAssertEqual(phone.badge, 3)
         XCTAssertEqual(try logged("host-allow-notifications").last as? [String: Bool], ["allowed": true])
+    }
+
+    /// The app asks at each start with the notifications on.
+    func testAskingAgainLeavesTheBadgeAsItIs() async throws {
+        let phone = Phone()
+        phone.allowed = true
+        phone.badge = 5
+        notifications.system = phone.system
+        try await js("await gashoHost.allowNotifications(); return true;")
+        XCTAssertEqual(phone.asked, 1)
+        XCTAssertEqual(phone.badge, 5, "none was given since the start")
+
+        try await js("gashoHost.setBadge(2); await gashoHost.allowNotifications(); return true;")
+        XCTAssertEqual(phone.badge, 2)
+    }
+
+    /// iOS may also throw for a refusal, with a text that does not say where to allow them.
+    func testARefusalThatIOSThrowsSaysWhereToAllowThem() async throws {
+        let phone = Phone()
+        phone.error = UNError(.notificationsNotAllowed)
+        notifications.system = phone.system
+        let reasons = try await js("""
+            const reason = (promise) => promise.then(() => "allowed", (error) => error.message);
+            return [
+              await reason(gashoHost.allowNotifications()),
+              await reason(gashoHost.notify({ id: "1", title: "", body: "" })),
+            ];
+            """) as? [String]
+        let reason = "通知が許されていません（iPhone の「設定」で許せます）"
+        XCTAssertEqual(reasons, [reason, reason])
+
+        phone.error = UNError(.notificationInvalidNoContent)
+        let other = try await js("""
+            return gashoHost.allowNotifications().then(() => "allowed", (error) => error.message);
+            """) as? String
+        XCTAssertEqual(other?.hasPrefix("通知を出せません："), true, other ?? "nil")
     }
 
     func testThePersonRefusesNotifications() async throws {
