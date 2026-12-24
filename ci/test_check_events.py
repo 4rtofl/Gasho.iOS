@@ -24,10 +24,11 @@ check_events = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(check_events)
 
 
-def report(folder, name, frames, exception="EXC_BAD_ACCESS"):
+def report(folder, name, frames, exception="EXC_BAD_ACCESS", pid=1):
     """Writes a crash report (.ips: a JSON header line, then a JSON body) whose faulting thread has these frames."""
     images = sorted({image for image, _ in frames})
     body = {
+        "pid": pid,
         "exception": {"type": exception},
         "faultingThread": 0,
         "threads": [{"frames": [{"imageIndex": images.index(image), "symbol": symbol} for image, symbol in frames]}],
@@ -53,6 +54,20 @@ WEBKIT_XPC = [
     ("libsystem_kernel.dylib", "abort_with_reason"),
     ("MTLSimDriver", "MTLSimulator_encountered_XPC_error(char const*, int)"),
     ("libANGLE-shared.dylib", "rx::ContextMtl::drawArraysImpl"),
+]
+# Run 51656689568, on an Intel Mac: Gasho.GPUI's page and a page that draws one triangle, the same frames.
+LAYOUT_NULL = [
+    ("MTLSimDriver", "-[MTLSimIndirectArgumentBufferLayout initWithDevice:reference:data:]"),
+    ("MTLSimDriver", "-[MTLSimDevice newIndirectArgumentBufferLayoutWithStructType:]"),
+    ("Metal", "-[_MTLFunction newArgumentEncoderWithBufferIndex:reflection:functionReflection:]"),
+    ("libANGLE-shared.dylib", "rx::ProgramExecutableMtl::getSpecializedShader"),
+]
+# The same run: Spotlight, whatever page was open, also one that draws with no shader.
+SLICE_ASSERT = [
+    ("libsystem_c.dylib", "__assert_rtn"),
+    ("Metal", "MTLReportFailure"),
+    ("Metal", "+[MTLLoader sliceIDForDevice:legacyDriverVersion:airntDriverVersion:]"),
+    ("RenderBox", "RB::FunctionLibrary::FunctionLibrary"),
 ]
 UNKNOWN = [
     ("WebCore", "WebCore::GraphicsContextGL::drawArrays"),
@@ -125,6 +140,81 @@ class SimulatorMetalBug(unittest.TestCase):
         self.assertEqual(self.known(), [])
 
 
+class SimulatorMetalBugOnIntel(unittest.TestCase):
+    """There WebKit's GPU process crashes itself, and the Metal host does not."""
+
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.folder = pathlib.Path(self.temporary.name)
+        self.log = self.folder / "simulator.log"
+        self.crashed(18262)
+
+    def tearDown(self):
+        self.temporary.cleanup()
+
+    def crashed(self, *pids):
+        self.log.write_text("".join(f"WebProcessPool::gpuProcessDidExit: PID={pid}, reason=Crash\n" for pid in pids))
+
+    def known(self):
+        return check_events.simulator_metal_bug(self.folder, self.log)
+
+    def test_the_null_in_the_simulators_driver_is_the_bug(self):
+        report(self.folder, "com.apple.WebKit.GPU-1.ips", LAYOUT_NULL, pid=18262)
+        self.assertEqual(self.known(), ["com.apple.WebKit.GPU-1.ips"])
+
+    def test_a_report_of_another_process_than_the_one_that_crashed_is_not(self):
+        # The report of a launch before, written late.
+        report(self.folder, "com.apple.WebKit.GPU-1.ips", LAYOUT_NULL, pid=8169)
+        self.assertEqual(self.known(), [])
+
+    def test_a_crash_without_a_report_of_its_own_is_not(self):
+        report(self.folder, "com.apple.WebKit.GPU-1.ips", LAYOUT_NULL, pid=18262)
+        self.crashed(18262, 18300)
+        self.assertEqual(self.known(), [])
+        report(self.folder, "com.apple.WebKit.GPU-2.ips", LAYOUT_NULL, pid=18300)
+        self.assertEqual(len(self.known()), 2)
+
+    def test_a_report_while_the_log_tells_of_no_crash_is_not(self):
+        report(self.folder, "com.apple.WebKit.GPU-1.ips", LAYOUT_NULL, pid=18262)
+        self.crashed()
+        self.assertEqual(self.known(), [])
+        self.assertEqual(check_events.simulator_metal_bug(self.folder), [])
+
+    def test_another_crash_of_webkits_gpu_process_is_not(self):
+        report(self.folder, "com.apple.WebKit.GPU-1.ips", UNKNOWN, pid=18262)
+        self.assertEqual(self.known(), [])
+        report(self.folder, "com.apple.WebKit.GPU-1.ips", UNKNOWN + LAYOUT_NULL, pid=18262)
+        self.assertEqual(self.known(), [])
+        report(self.folder, "com.apple.WebKit.GPU-1.ips", LAYOUT_NULL, exception="EXC_CRASH", pid=18262)
+        self.assertEqual(self.known(), [])
+        report(self.folder, "com.apple.WebKit.GPU-1.ips", SLICE_ASSERT, exception="EXC_CRASH", pid=18262)
+        self.assertEqual(self.known(), [])
+
+    def test_an_assert_of_metals_loader_in_a_process_of_the_systems_does_not_matter(self):
+        report(self.folder, "Spotlight-1.ips", SLICE_ASSERT, exception="EXC_CRASH")
+        self.assertEqual(self.known(), [], "alone it explains nothing")
+        report(self.folder, "com.apple.WebKit.GPU-1.ips", LAYOUT_NULL, pid=18262)
+        self.assertEqual(len(self.known()), 2)
+        report(self.folder, "Spotlight-2.ips", UNKNOWN)
+        self.assertEqual(self.known(), [])
+
+    def test_the_app_or_the_page_crashing_is_not(self):
+        report(self.folder, "com.apple.WebKit.GPU-1.ips", LAYOUT_NULL, pid=18262)
+        for name in ("GashoCanary-1.ips", "com.apple.WebKit.WebContent-1.ips"):
+            report(self.folder, name, LAYOUT_NULL)
+            self.assertEqual(self.known(), [], name)
+            (self.folder / name).unlink()
+
+    def test_the_reports_are_there_once_each_crash_has_its_own(self):
+        reported = lambda: check_events.reported(self.folder, self.log)
+        report(self.folder, "com.apple.WebKit.GPU-1.ips", LAYOUT_NULL, pid=8169)
+        self.assertFalse(reported())
+        report(self.folder, "com.apple.WebKit.GPU-2.ips", UNKNOWN, pid=18262)
+        self.assertTrue(reported(), "whatever they say")
+        self.crashed(18262, 18300)
+        self.assertFalse(reported())
+
+
 def events(folder, *left_out, more=()):
     """An events.jsonl of an app that found its settings, started its wasm module and drew its first screen, without the
     events named in `left_out` and with `more` at its end."""
@@ -179,6 +269,18 @@ class Check(unittest.TestCase):
         self.assertEqual(self.check(events(self.folder), log), 1)
         report(self.crashes, "SimMetalHost-1.ips", DELETE_NULL)
         self.assertEqual(self.check(events(self.folder), log), 0)
+
+    def test_a_crash_of_webkits_gpu_process_on_intel_passes_only_with_its_own_report(self):
+        log = self.folder / "simulator.log"
+        log.write_text(
+            "GPUProcessProxy::gpuProcessExited: reason=Crash\n"
+            "WebProcessPool::gpuProcessDidExit: PID=18262, reason=Crash\n"
+        )
+        report(self.crashes, "com.apple.WebKit.GPU-1.ips", LAYOUT_NULL, pid=8169)
+        self.assertEqual(self.check(events(self.folder), log), 1)
+        report(self.crashes, "com.apple.WebKit.GPU-2.ips", LAYOUT_NULL, pid=18262)
+        self.assertEqual(self.check(events(self.folder), log), 0)
+        self.assertEqual(self.check(events(self.folder, "host-running"), log), 1)
 
     def test_a_wasm_module_that_did_not_start_fails_even_with_the_metal_bug(self):
         report(self.crashes, "SimMetalHost-1.ips", DELETE_NULL)
