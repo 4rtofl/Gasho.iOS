@@ -112,7 +112,11 @@ Swift の側（`app/Sources`）は、したことと結果を、アプリの `Do
 
 GitHub の macOS のランナー（準仮想の GPU の VM）では、シミュレーターの Metal を Mac の側で受け持つ SimMetalHost が、WebGL の shader の draw で落ちます。GPUI に関わらず、WebGL2 で三角を 1 つ描くだけのページでも落ち、Xcode 26.2・26.4.1・26.6 のどれでも同じでした（[4rtofl/Gasho.iOS#4](https://github.com/4rtofl/Gasho.iOS/pull/4) の run 50630252357・50632255010）。同じランナーの macOS の Safari でも、WebGL の context を失います（run 50635507754）。そのため、シミュレーターでは、アプリの画面は描けません。
 
-`ci/check-events.py` は、最初の画面を描いた知らせが無いか、アプリが止まったとき、`crash-reports/` の報告がこの不具合だけ（`simulator_metal_bug`：SimMetalHost の `MTLReportFailure` の assert と、立ち直ったあとの `MTLSimApplicationContext` の中の null、WebKit の GPU の process の XPC の誤り）なら、job を落とさずに要約に warning を書きます。画面が描けることは、`web` の job の Chromium と、実機で確かめます（下の「[iPhone で確かめる](#iphone-で確かめる)」）。報告が無いのに描けないとき、ほかの所で落ちたときは、job を落とします。
+いま使っている Intel の Mac では、落ちる所が違います。SimMetalHost は落ちず、WebKit の GPU の process が、シミュレーターの Metal のドライバー（`MTLSimDriver` の `MTLSimIndirectArgumentBufferLayout`）の中の null で落ちます。これも GPUI に関わらず、三角を描くだけのページでも同じ所で落ち、塗りつぶすだけのページでは落ちません（run 51656689568）。
+
+`ci/check-events.py` は、最初の画面を描いた知らせが無いか、アプリが止まったとき、`crash-reports/` の報告がこの不具合だけ（`simulator_metal_bug`：SimMetalHost の `MTLReportFailure` の assert と、立ち直ったあとの `MTLSimApplicationContext` の中の null、WebKit の GPU の process の XPC の誤り。Intel の Mac では、上の null）なら、job を落とさずに要約に warning を書きます。画面が描けることは、`web` の job の Chromium と、実機で確かめます（下の「[iPhone で確かめる](#iphone-で確かめる)」）。報告が無いのに描けないとき、ほかの所で落ちたときは、job を落とします。Intel の Mac では、落ちた process の番号をログから取り、そのすべてに、この null を示す報告があるときだけ warning にします。
+
+Intel の Mac では、はじめのクラッシュの報告が書かれるまでに 6〜10 分かかり、2 つめからは 10 秒ほどで書かれます。そのため `ci/sim-test.sh` は、試験の前にアプリを 1 度開いて落とし、はじめの報告を試験のあいだに書かせます。
 
 シミュレーターの画像やアプリを手元で見るときは、ビルドせずに Artifact を受け取ります。
 
