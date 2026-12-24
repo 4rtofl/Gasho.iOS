@@ -53,10 +53,12 @@ struct Echo: Decodable {
 }
 
 /// Waits until `condition` holds, and fails when it does not in time.
+///
+/// The time is for CI's Mac, on which the test server took 10 s for its first answer just after the simulator's start.
 @MainActor
 func eventually(
     _ what: String,
-    within seconds: TimeInterval = 10,
+    within seconds: TimeInterval = 30,
     file: StaticString = #filePath,
     line: UInt = #line,
     _ condition: @MainActor () async throws -> Bool
