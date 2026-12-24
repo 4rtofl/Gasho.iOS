@@ -43,7 +43,8 @@ final class HostSockets: NSObject, URLSessionWebSocketDelegate {
     /// the texts before the close, or its code.
     private static let endGrace: TimeInterval = 0.5
 
-    private final class Socket {
+    /// Used on the main actor alone; `URLSessionWebSocketTask.receive` wants what its closure holds to be Sendable.
+    private final class Socket: @unchecked Sendable {
         let id: Int
         /// Nil for one asked for while the app was in the background.
         let task: URLSessionWebSocketTask?
