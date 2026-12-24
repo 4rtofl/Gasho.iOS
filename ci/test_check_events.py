@@ -210,6 +210,19 @@ class Check(unittest.TestCase):
     def test_a_log_that_is_not_there_fails(self):
         self.assertEqual(self.secrets(self.folder / "none.log"), 1)
 
+    def documents(self, *names):
+        folder = self.folder / f"Documents-{len(names)}"
+        folder.mkdir()
+        for name in names:
+            (folder / name).write_text("")
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            return check_events.documents(folder)
+
+    def test_only_the_event_log_may_be_in_documents(self):
+        self.assertEqual(self.documents("events.jsonl"), 0)
+        self.assertEqual(self.documents("events.jsonl", ".config"), 1)
+        self.assertEqual(self.documents(), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

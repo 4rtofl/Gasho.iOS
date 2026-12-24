@@ -310,7 +310,7 @@ final class HostPageTests: XCTestCase {
               clipboardWithoutATap: await facts(),
             }, null, 2);
             """) as? String
-        let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        try Data(XCTUnwrap(json).utf8).write(to: documents.appendingPathComponent("page-facts.json"))
+        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        try Data(XCTUnwrap(json).utf8).write(to: caches.appendingPathComponent("page-facts.json"))
     }
 }

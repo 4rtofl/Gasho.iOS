@@ -39,11 +39,13 @@ xcodebuild test-without-building -xctestrun "$(ls "$derived"/Build/Products/*.xc
 # Each test and each failure; everything when no test ran.
 grep -E "^Test Case .*(passed|failed|skipped)|error:|\*\* TEST" "$out/tests.log" || { tail -80 "$out/tests.log"; status=1; }
 
-documents="$(xcrun simctl get_app_container "$udid" "$bundle" data)/Documents"
-cp "$documents/events.jsonl" "$out/tests-events.jsonl" || status=1
-cp "$documents/page-facts.json" "$out/page-facts.json" 2>/dev/null || true
+container="$(xcrun simctl get_app_container "$udid" "$bundle" data)"
+cp "$container/Documents/events.jsonl" "$out/tests-events.jsonl" || status=1
+cp "$container/Library/Caches/page-facts.json" "$out/page-facts.json" 2>/dev/null || true
 kill "$log_pid" 2>/dev/null
 python3 -I "$here/check-events.py" --secrets "$out/tests-events.jsonl" "$out/tests-simulator.log" || status=1
+# After the tests picked and shared files: the Files app shows all that is in Documents.
+python3 -I "$here/check-events.py" --documents "$container/Documents" || status=1
 
 {
   echo "## Swift の試験（app/Tests）"

@@ -58,6 +58,7 @@ python3 -I "$here/check-events.py" "$events" --wait host-ready --timeout "$ready
 sleep 2
 xcrun simctl io "$udid" screenshot "$out/simulator.png" || status=1
 
+python3 -I "$here/check-events.py" --documents "$container/Documents" || status=1
 cp "$events" "$out/events.jsonl" 2>/dev/null || echo "(no events)" > "$out/events.jsonl"
 kill "$log_pid" 2>/dev/null || true
 xcrun simctl terminate "$udid" "$bundle" 2>/dev/null || true

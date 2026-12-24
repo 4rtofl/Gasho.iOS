@@ -19,6 +19,14 @@ final class BundledPageTests: XCTestCase {
         }
     }
 
+    /// The event log can be taken off the iPhone with the Files app (CONTRIBUTING.md, 「起動の記録を取り出す」). That
+    /// nothing else is in Documents: ci/check-events.py --documents.
+    func testTheFilesAppShowsTheEventLog() {
+        for key in ["UIFileSharingEnabled", "LSSupportsOpeningDocumentsInPlace"] {
+            XCTAssertEqual(Bundle.main.object(forInfoDictionaryKey: key) as? Bool, true, key)
+        }
+    }
+
     // 4rtofl/Gasho.iOS#14, condition 7
 
     func testTheLicensesOfTheFontsAreThere() throws {
