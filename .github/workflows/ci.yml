@@ -128,7 +128,10 @@ jobs:
     needs: web
     # `inputs` is empty but when run by hand: every pull request and every push to main has this job.
     if: ${{ !inputs.skip_ios }}
-    runs-on: macos-26
+    # Intel, as `testflight`: the arm64 Macs (macos-26) are waited for long, and at times are not given out at all, which
+    # fails the job after 15 minutes. Xcode 27 comes only on the arm64 ones: back to those once uploads need it (the iOS
+    # 27 SDK, April 2027).
+    runs-on: macos-26-intel
     timeout-minutes: 40
     env:
       XCODEGEN_VERSION: 2.49.1
@@ -182,8 +185,7 @@ jobs:
       !cancelled() && needs.web.result == 'success' &&
       (needs.ios.result == 'success' || (inputs.skip_ios && needs.ios.result == 'skipped')) &&
       (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main'))
-    # Intel: the arm64 Macs are waited for long, and at times are not given out at all, which fails the job after 15
-    # minutes. Xcode 27 comes only on the arm64 ones: back to those once uploads need it (the iOS 27 SDK, April 2027).
+    # Intel, for the reasons at `ios`.
     runs-on: macos-26-intel
     timeout-minutes: 40
     env:

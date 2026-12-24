@@ -56,7 +56,7 @@ gh run view <run の ID> -R 4rtofl/Gasho.iOS --log-failed
 | --- | --- | --- |
 | `fmt` | Linux | `reuse lint`。`ci/test_check_events.py`（`ci/check-events.py` が、シミュレーターの Metal の不具合とほかの落ち方を見分けるか、wasm が動き始めないときとログに秘密が出たとき、`Documents` に記録のほかのものがあるときに落ちるかの試験）。`ci/gpui-on-main.sh`：固定した Gasho.GPUI のコミットが、Gasho.GPUI の main にあるか（下の「[組み込む Gasho.GPUI](#組み込む-gashogpui)」） |
 | `web` | Linux | `node --test web/host.test.mjs`：`gashoHost` のページの側の試験（下の「[gashoHost](#gashohost)」）。固定したコミットの Gasho.GPUI を取り（`ci/fetch-gpui.sh`）、アプリを wasm32 に組み、ページとライセンスの文を合わせて `web/dist` にする（`ci/build-web.sh`）。`web/dist` を Artifact `web-dist` に残す。できたページを Chromium（402×874）で開き、登録の画面・セッションの一覧・止まったときの画面を確かめる（`ci/check-page.mjs`）。画像を Artifact `web-shots` に残す |
-| `ios` | macOS（Xcode 26） | `web-dist` を `app/web` に置き、XcodeGen（`app/project.yml`）で作ったプロジェクトをシミュレーター向けに組む。`ci/sim-test.sh` で、`app/Tests` の試験（`gashoHost` の Swift の側と、アプリに入っているページとライセンスの文）を流す。`ci/sim-smoke.sh` でアプリを起動し、ページが wasm を動かし始め、試験が Keychain に残した設定を読めたことを、`ci/check-events.py` で確かめる。最初の画面を描いたか・止まらなかったかも見るが、シミュレーターの Metal の不具合のときは warning にする（下の「[シミュレーターで描けないとき](#シミュレーターで描けないとき)」）。結果を job の要約に書く。画像（`simulator.png`）・アプリの記録（`events.jsonl`）・ログ・クラッシュの報告（`crash-reports/`）・Swift の試験の結果（`tests.log`・`tests.xcresult`）を Artifact `ios-simulator` に残す |
+| `ios` | macOS（Xcode 26、Intel） | `web-dist` を `app/web` に置き、XcodeGen（`app/project.yml`）で作ったプロジェクトをシミュレーター向けに組む。`ci/sim-test.sh` で、`app/Tests` の試験（`gashoHost` の Swift の側と、アプリに入っているページとライセンスの文）を流す。`ci/sim-smoke.sh` でアプリを起動し、ページが wasm を動かし始め、試験が Keychain に残した設定を読めたことを、`ci/check-events.py` で確かめる。最初の画面を描いたか・止まらなかったかも見るが、シミュレーターの Metal の不具合のときは warning にする（下の「[シミュレーターで描けないとき](#シミュレーターで描けないとき)」）。結果を job の要約に書く。画像（`simulator.png`）・アプリの記録（`events.jsonl`）・ログ・クラッシュの報告（`crash-reports/`）・Swift の試験の結果（`tests.log`・`tests.xcresult`）を Artifact `ios-simulator` に残す |
 | `testflight` | macOS（Xcode 26、Intel） | main への push と `workflow_dispatch` のときだけ。`web` と `ios` が通ってから流れる（手で流すときだけ、`ios` を飛ばせる）。下の「[TestFlight](#testflight)」の secret がすべてあるときだけ、署名して TestFlight に上げる。無ければ、上げなかったことを job の要約に書いて通る |
 
 Swift の側（`app/Sources`）は、したことと結果を、アプリの `Documents/events.jsonl` に 1 行 1 つの JSON で書きます（`EventLog.swift`）。`at` は、アプリの起動からの ms です。起動の速さは、`host-running`（wasm が動き始めた）と `host-ready`（最初の画面を描いた）の `at` で比べます。端末のトークン・Cookie・設定の中身・会話の文は書きません。
@@ -158,13 +158,13 @@ gh workflow run ci.yml -R 4rtofl/Gasho.iOS --ref <ブランチ> -f skip_ios=true
 
 飛ばすのは、直してすぐ iPhone で見たいときだけにします。飛ばした分は、PR の `ios` の job で確かめます。
 
-必須のチェックは、どの run のものかに関わらず、コミットに付いた job の名前で決まり、飛ばした job も通った扱いになります。手で流した run の結果で PR がマージできるようにならないよう、PR より確かめることの少ない job は、別の名前にしています（飛ばした `ios` は `ios (skipped)`、手で流したときの `fmt` は `fmt (by hand)`）。
+必須のチェックは、どの run のものかに関わらず、コミットに付いた job の名前で決まり、飛ばした job も通った扱いになります。手で流した run の結果で PR がマージできるようにならないよう、PR より確かめることの少ない job は、別の名前にしています（手で流したときの `fmt` は `fmt (by hand)`。飛ばした `ios` は、GitHub が名前の式を計算しないので、`ci.yml` の `inputs.skip_ios && …` の式がそのまま名前になる）。
 
 #### 使う Mac
 
-`testflight` は、Intel の Mac（`macos-26-intel`）で流します。arm64 の Mac（`macos-26`）は、待ちが長く、15 分待っても割り当てられずに job が落ちることがあるためです（2026-12-24 の run 51474431821）。Xcode の既定は、どちらも 26.6 です。
+`ios` と `testflight` は、Intel の Mac（`macos-26-intel`）で流します。arm64 の Mac（`macos-26`）は、待ちが長く、15 分待っても割り当てられずに job が落ちることがあるためです（2026-12-24 の run 51474431821・51646191928）。Xcode の既定は、どちらも 26.6 です。
 
-App Store Connect は、2027 年 4 月から、iOS 27 の SDK（Xcode 27 以降）で組んだアプリだけを受け付けます。Xcode 27 の入ったランナーは arm64 にしか無いので、それまでに arm64 の Mac に戻します。
+App Store Connect は、2027 年 4 月から、iOS 27 の SDK（Xcode 27 以降）で組んだアプリだけを受け付けます。Xcode 27 の入ったランナーは arm64 にしか無いので、それまでに、2 つとも arm64 の Mac に戻します。
 
 #### p12 を作り直すとき
 
