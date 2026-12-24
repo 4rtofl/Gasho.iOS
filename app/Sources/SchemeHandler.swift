@@ -12,7 +12,14 @@ import WebKit
 /// It also sends COOP and COEP, which a page with threads (SharedArrayBuffer) would need; the prototype runs on one
 /// thread, so they only let the page show whether it is cross-origin isolated.
 final class SchemeHandler: NSObject, WKURLSchemeHandler {
-    private let root = Bundle.main.resourceURL!.appendingPathComponent("web", isDirectory: true).standardizedFileURL
+    /// The page the app bundles.
+    static let bundled = Bundle.main.resourceURL!.appendingPathComponent("web", isDirectory: true)
+
+    private let root: URL
+
+    init(root: URL) {
+        self.root = root.standardizedFileURL
+    }
 
     private static let types: [String: String] = [
         "html": "text/html; charset=utf-8",

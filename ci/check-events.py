@@ -16,8 +16,9 @@ sent it, and what it did with it. This reads that file and checks the completion
 - 2: the page built the tree of parts the plugin's component returned into its screen's model (the tree before it
   goes to GPUI), and said how many (`report.plugin.modeled`, in the report it sends before GPUI starts, not waiting
   for anything drawn): as many as the component returned, and as many as plugin/src/lib.rs builds (EXPECTED_PLUGIN_PARTS).
-- 3: the page wrote a value with the Keychain adapter; the shell wrote it to the Keychain (`keychain-set`), read it
-  back (`keychain-get`), and the page got that same value back (`report.keychain.read`).
+- 3: the page saved settings through `gashoHost`, which the shell wrote to the Keychain (`host-save`); connected again,
+  it got the same back (`report.keychain.matched`), and it had found those an earlier launch saved
+  (`report.keychain.earlierLaunches`: sim-smoke.sh launches the app twice). The settings themselves are not logged.
 - Then, launched with `-GashoExercise`, the page hovers over its screen, moves the focus with Tab (the focus rings) and
   scrolls, with synthetic events (`exercise`); nothing may go wrong while it does (no `page-error`: a panic in the
   wasm module, such as egpui's clock before ci/patch-egpui.sh, comes back as one).
@@ -35,9 +36,12 @@ device instead (CONTRIBUTING.md, "iPhone で確かめる"). `main`, the plugin's
                   [--stop-on-crash STARTED] [--timeout SECONDS]
                   [--screenshot PNG]... [--log simulator.log] [--crash-folder FOLDER]
   check-events.py --crash-reports FOLDER
+  check-events.py --secrets LOG...
 
 With --wait, it waits (up to --timeout) for an event of that name and fails if none comes; without it, it checks the
 conditions and prints a Markdown summary of what it saw. It exits 1 when a check fails.
+
+With --secrets, it looks for SECRET in the logs instead, and fails when one has it or is not there.
 """
 
 import argparse
@@ -53,6 +57,9 @@ import time
 # The parts the component returns (plugin/src/lib.rs, `render`): a heading, two lines of text, a row and its three
 # chips. Change both together.
 EXPECTED_PLUGIN_PARTS = 7
+
+# In every token, cookie and setting of the prototype's page (web/index.js) and of the Swift tests (app/Tests).
+SECRET = "gasho-secret"
 
 
 def read_events(path):
@@ -312,22 +319,16 @@ def check(path, screenshots, log, crash_folder=None):
             f"{modeled}（期待は {EXPECTED_PLUGIN_PARTS}）{'' if ok else ' **違う**'}"
         )
 
-        sets = find(events, "keychain-set")
-        gets = find(events, "keychain-get")
         keychain = report.get("keychain") or {}
-        wrote = sets[-1].get("value") if sets else None
-        stored = sets[-1].get("status") if sets else None
-        read = gets[-1].get("value") if gets else None
-        returned_to_page = keychain.get("read")
-        ok = wrote is not None and stored == 0 and wrote == read == returned_to_page == keychain.get("wrote")
-        if not ok:
-            failures.append(
-                f"3: the Keychain round trip did not match: page wrote {keychain.get('wrote')!r}, "
-                f"shell wrote {wrote!r} (OSStatus {stored}), shell read {read!r}, page got {returned_to_page!r}"
-            )
+        saved = any(event.get("saved") for event in find(events, "host-save"))
+        matched, earlier = keychain.get("matched"), keychain.get("earlierLaunches") or 0
+        if not (saved and matched):
+            failures.append(f"3: the settings did not come back from the Keychain: {json.dumps(keychain)}, saved: {saved}")
+        if earlier < 1:
+            failures.append("3: the settings an earlier launch saved were not there")
         lines.append(
-            f"- 3. Keychain：ページが書いた {keychain.get('wrote')!r}、殻が書いた {wrote!r}（OSStatus {stored}）、"
-            f"殻が読んだ {read!r}、ページに戻った {returned_to_page!r}{'' if ok else ' **違う**'}"
+            f"- 3. Keychain：保存した設定が{'そのまま戻った' if saved and matched else '**戻らない**'}。"
+            f"前に起動したときの設定が{'残っていた' if earlier >= 1 else '**残っていない**'}（{earlier} 回分）"
         )
 
     # The values the screen shows, from the report sent after GPUI's first frame (`shown`) when there is one.
@@ -435,6 +436,23 @@ def crash_reports(folder):
     return 0
 
 
+def secrets(logs):
+    status = 0
+    for log in logs:
+        if not log.exists():
+            print(f"::error::{log.name}: not there, so not looked through for secrets", file=sys.stderr)
+            status = 1
+            continue
+        found = [number for number, line in enumerate(log.read_text(errors="replace").splitlines(), 1) if SECRET in line]
+        if found:
+            # Not the lines themselves.
+            print(f"::error::{log.name}: a token, cookie or setting is logged (lines {found[:10]})", file=sys.stderr)
+            status = 1
+        else:
+            print(f"{log.name}: no token, cookie or setting")
+    return status
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("events", type=pathlib.Path, nargs="?")
@@ -448,7 +466,10 @@ def main():
     parser.add_argument("--crash-reports", type=pathlib.Path)
     # With a check: the crash reports to tell the simulator's Metal bug by (simulator_metal_bug).
     parser.add_argument("--crash-folder", type=pathlib.Path)
+    parser.add_argument("--secrets", type=pathlib.Path, nargs="+")
     args = parser.parse_args()
+    if args.secrets:
+        return secrets(args.secrets)
     if args.crash_reports:
         return crash_reports(args.crash_reports)
     if args.wait:

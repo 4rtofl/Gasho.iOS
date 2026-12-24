@@ -15,6 +15,8 @@ SPDX-License-Identifier: MPL-2.0
     <title>Gasho Canary</title>
     <link data-trunk rel="rust" href="Cargo.toml" data-bin="gasho-ios-web" data-bindgen-target="web" data-wasm-opt="s" />
     <script data-trunk type="module" src="index.js"></script>
+    <!-- `globalThis.gashoHost`, which index.js imports. -->
+    <link data-trunk rel="copy-file" href="host.mjs" />
     <!-- The plugin's component turned into JavaScript by jco, and the fonts with their license (ci/build-web.sh). -->
     <link data-trunk rel="copy-dir" href="plugin" />
     <link data-trunk rel="copy-dir" href="fonts" />

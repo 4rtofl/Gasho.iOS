@@ -54,12 +54,28 @@ gh run view <run の ID> -R 4rtofl/Gasho.iOS --log-failed
 
 | job | どこで | すること |
 | --- | --- | --- |
-| `fmt` | Linux | `reuse lint` と `cargo fmt --all --check`。`ci/test_check_events.py`（`ci/check-events.py` が、シミュレーターの Metal の不具合とほかの落ち方を見分けるかの試験） |
-| `web` | Linux | `ci/build-web.sh`：egpui の時計を直した写しを作る（下の「[egpui の時計](#egpui-の時計)」）。プラグインの component（`plugin/`）を wasm32-unknown-unknown に組み、`jco new` で component にし、`jco transpile` で JavaScript に直す。フォントを取る（下の「[フォント](#フォント)」）。GPUI の画面（`web/`）を Trunk で組む。できたページ（`web/dist`）を Artifact `web-dist` に残す。画面の試験（`web/src/lib.rs`・`web/src/scroll_stats.rs`）を `cargo test --locked -p gasho-ios-web --lib` で流す。GPUI の試験用のウィンドウで、次を確かめる：指を横に動かしても画面が動かず、縦に動かすと縦に動く（指を離したあとの慣性まで）。キーボードの分だけ見えている範囲を縮めると、フォーカスのある入力欄がその中に入り、戻すと画面も元の広さに戻る。長い値が右端を越えずに折り返す。ウィンドウの設定が描画を間引かない。スクロールの fps と描画の時間の計算が合っている |
-| `ios` | macOS（Xcode 26） | `web-dist` を `app/web` に置き、XcodeGen（`app/project.yml`）で作ったプロジェクトをシミュレーター向けに組む。`ci/sim-smoke.sh` で起動し、ページが wasm を動かし始めた知らせ（`main`）と、GPUI を起こす前に出す知らせ（プラグインの部品を画面のモデルの木に組んだ数と、Keychain の往復）を待って、`ci/check-events.py` で確かめる。続けて、「GPUI が窓を開いて最初の描画を求めた」知らせ（`gpui-frame`）を待ってから画面を撮る。続けて、ページが合成の事件で自分を触り（`-GashoExercise`。hover・Tab での focus の輪・スクロール）、そのあいだに壊れない（wasm の panic などが出ない）ことを確かめ、もう 1 枚撮る。描けたか（画面の大きさで描いた最初の絵・撮った画面が白くない・WebKit の GPU の process が落ちない）も確かめる。結果を job の要約に書く。画像（`simulator.png`・`simulator-exercised.png`）・殻の知らせ（`events.jsonl`）・ログ・クラッシュの報告（`crash-reports/`）を Artifact `ios-simulator` に残す |
+| `fmt` | Linux | `reuse lint` と `cargo fmt --all --check`。`ci/test_check_events.py`（`ci/check-events.py` が、シミュレーターの Metal の不具合とほかの落ち方を見分けるか、設定が残らないときとログに秘密が出たときに落ちるかの試験） |
+| `web` | Linux | `node --test web/host.test.mjs`：`gashoHost` のページの側の試験（下の「[gashoHost](#gashohost)」）。`ci/build-web.sh`：egpui の時計を直した写しを作る（下の「[egpui の時計](#egpui-の時計)」）。プラグインの component（`plugin/`）を wasm32-unknown-unknown に組み、`jco new` で component にし、`jco transpile` で JavaScript に直す。フォントを取る（下の「[フォント](#フォント)」）。GPUI の画面（`web/`）を Trunk で組む。できたページ（`web/dist`）を Artifact `web-dist` に残す。画面の試験（`web/src/lib.rs`・`web/src/scroll_stats.rs`）を `cargo test --locked -p gasho-ios-web --lib` で流す。GPUI の試験用のウィンドウで、次を確かめる：指を横に動かしても画面が動かず、縦に動かすと縦に動く（指を離したあとの慣性まで）。キーボードの分だけ見えている範囲を縮めると、フォーカスのある入力欄がその中に入り、戻すと画面も元の広さに戻る。長い値が右端を越えずに折り返す。ウィンドウの設定が描画を間引かない。スクロールの fps と描画の時間の計算が合っている |
+| `ios` | macOS（Xcode 26） | `web-dist` を `app/web` に置き、XcodeGen（`app/project.yml`）で作ったプロジェクトをシミュレーター向けに組む。`ci/sim-test.sh` で、`gashoHost` の Swift の側の試験（`app/Tests`）を流す（下の「[gashoHost](#gashohost)」）。`ci/sim-smoke.sh` でアプリを 2 回起動し（1 回目に保存した設定が、2 回目に残っているかを見る）、ページが wasm を動かし始めた知らせ（`main`）と、GPUI を起こす前に出す知らせ（プラグインの部品を画面のモデルの木に組んだ数と、設定の Keychain の往復）を待って、`ci/check-events.py` で確かめる。続けて、「GPUI が窓を開いて最初の描画を求めた」知らせ（`gpui-frame`）を待ってから画面を撮る。続けて、ページが合成の事件で自分を触り（`-GashoExercise`。hover・Tab での focus の輪・スクロール）、そのあいだに壊れない（wasm の panic などが出ない）ことを確かめ、もう 1 枚撮る。描けたか（画面の大きさで描いた最初の絵・撮った画面が白くない・WebKit の GPU の process が落ちない）も確かめる。結果を job の要約に書く。画像（`simulator.png`・`simulator-exercised.png`）・殻の知らせ（`events.jsonl`）・ログ・クラッシュの報告（`crash-reports/`）・Swift の試験の結果（`tests.log`・`tests.xcresult`）を Artifact `ios-simulator` に残す |
 | `testflight` | macOS（Xcode 26） | main への push と `workflow_dispatch` のときだけ。下の「[TestFlight](#testflight)」の secret がすべてあるときだけ、署名して TestFlight に上げる。無ければ、上げなかったことを job の要約に書いて通る |
 
-殻（`app/Sources`）は、ページから 4 種の知らせ（`notify`・`keychain`・`firstFrame`・`report`）だけを受け、受けた知らせと結果を、アプリの `Documents/events.jsonl` に 1 行 1 つの JSON で書きます。CI はシミュレーターでこのファイルを読みます。`report` には、見せる値のほか、白い画面や遅い起動のわけを探す手がかり（`diagnostics`・`timeline`：起動の段ごとの時刻、canvas の大きさ、描いた直後に読み返した画素、WebGPU を使わなかったわけ、console の警告と誤り）も入ります。
+殻（`app/Sources`）は、見本のページから、CI のための 2 種の知らせ（`firstFrame`・`report`。`Adapter.swift`）を受けます。iPhone の機能は、下の `gashoHost` だけを通して使います。受けた知らせと結果は、アプリの `Documents/events.jsonl` に 1 行 1 つの JSON で書きます。CI はシミュレーターでこのファイルを読みます。`report` には、見せる値のほか、白い画面や遅い起動のわけを探す手がかり（`diagnostics`・`timeline`：起動の段ごとの時刻、canvas の大きさ、描いた直後に読み返した画素、WebGPU を使わなかったわけ、console の警告と誤り）も入ります。
+
+### gashoHost
+
+ページ（Gasho.GPUI のアプリ）は、通信・設定の保存・ファイル・通知・バッジを、`globalThis.gashoHost` に頼みます。形は [Gasho.GPUI の `docs/web-host.md`](https://github.com/4rtofl/Gasho.GPUI/blob/main/docs/web-host.md) が正で、変えるときは、Gasho.GPUI と合わせます（[4rtofl/Gasho.iOS#13](https://github.com/4rtofl/Gasho.iOS/issues/13)）。
+
+- ページの側は `web/host.mjs`。ページは、アプリを始める前に `globalThis.gashoHost = await connectHost({ onReady, onFailed })` を実行する。Swift とやり取りする知らせの一覧は、このファイルの先頭にある
+- Swift の側は `app/Sources/Host`。`Host.swift` が、メッセージハンドラー `gashoHost` で知らせを受け、`HostHTTP`・`HostSockets`・`HostStore`・`HostFiles`・`HostNotifications` に渡す。受けるのは、`gasho://app` のメインフレームからだけ
+- バイナリは base64 の文字列で渡す（WebKit のメッセージは、型付きの配列を渡せない）
+- 設定の JSON・`cookie` のヘッダー・応答には、端末のトークンが入る。`EventLog` とログには、種類と結果だけを書き、値・ヘッダー・URL を書かない。CI は、試験と見本のトークンに入れた `gasho-secret` を、`events.jsonl` とシミュレーターのログから探し、あれば落とす（`ci/check-events.py --secrets`）
+- 接続の時間の制限：`URLSession` は、接続できたことを知らせない。1 秒（制限が 2 秒より短ければその半分）たっても応答が始まらないときだけ、同じ相手に TCP でもう 1 本つなぎ、制限までにそれもつながらなければ、`http` を reject する（`HostHTTP.swift` の `ConnectWatch`）
+- WebSocket：アプリが裏に回ると、1 秒待ってから閉じ、前に戻ったときに `close`（1006）をページに渡す。iOS は、裏のアプリのソケットを知らせずに止めるため
+- `navigator.clipboard`：ページの側で差し替え、`UIPasteboard` につなぐ。WebKit のものは、指の操作のすぐあとでないと、読むのも書くのも断られるため（`NotAllowedError`。シミュレーターで測った）
+- `document.hasFocus()`：ページの側で差し替え、画面が見えているあいだは `true` を返す。WKWebView は、指で触るまで `false` を返し、GPUI はそれを「使っていないウィンドウ」とみなすため（同じく測った）
+- リンク：`window.open` と、`gasho://app` の外へ移る操作は、ページを動かさず、`http`・`https`・`mailto` だけを iPhone の既定のアプリで開く（`PageView.swift`・`PageLinks.swift`）
+
+試験は 2 つに分けています。`web/host.test.mjs` は、WebKit の代わりを置いて、ページの側だけを Node で確かめます（手元でも `node --test web/host.test.mjs` で流せます）。`app/Tests` は、シミュレーターのアプリの中で動く XCTest で、Mac の側で立てた `ci/test-server.mjs` を相手に、通信・設定・ファイルと、WKWebView の中のページから Swift までを確かめます。WebKit がそのままで返す値（上の 2 つ）は、試験のたびに測り、job の要約に出します。通知を押す操作と、写真・ファイル・共有の画面は、実機で見ます（下の「[iPhone で確かめる](#iphone-で確かめる)」）。
 
 ### シミュレーターで描けないとき
 
@@ -169,7 +185,7 @@ TestFlight の内部のテストで iPhone に入れ、次を見ます。結果�
 2. キーボードが出たときに、入力欄が隠れないか（入力欄が画面の下のほうに来るまでスクロールしてから触れる）。出したまま指でスクロールでき、閉じると画面が元の広さに戻るか。隠れるときは、キーボードを出したまま画面の上へスクロールし、「スクロール」の欄の「見えている範囲」を撮る
 3. スクロールと慣性。指を縦に動かすと縦に動き、横に動かしても画面が縦に動かないか。滑らかか。数字は下の「[「スクロール」の欄の見方](#スクロールの欄の見方)」で見る
 4. 描けているか：画面が白くならず、日本語・絵文字・アイコンが出るか。文字がデスクトップと同じフォントで、日本語の太字（いちばん上の題など）も太いか。長い値（「secure context」など）が右端で切れずに折り返すか。しばらく触っても、画面が消えない（WebKit の GPU の process が落ちない）か。画面の「描画の方式」が WebGPU か WebGL2 か、「WebGPU」の行（使わなかったわけ）、「secure context」と navigator.gpu の有無。シミュレーターでは描けないため（上の「[シミュレーターで描けないとき](#シミュレーターで描けないとき)」）、ここで見ます
-5. 通知と Keychain：「通知を出す」で許可を聞かれ、許すと 1 秒後に通知が出るか。「Keychain」に「書いて読み返した」と出るか
+5. 通知と Keychain：「通知を出す」で許可を聞かれ、許すとすぐに通知が出るか。「Keychain」に「書いて読み返した」と出るか。写真・ファイル・共有の画面と、通知を押したときの動きは、見本の画面からは呼べないので、[4rtofl/Gasho.Epic#1663](https://github.com/4rtofl/Gasho.Epic/issues/1663) のビルドで見る
 6. メモリーと起動の時間：画面の「メモリー」（wasm と、アプリの殻の footprint）と「最初の絵」（アプリの起動から最初の絵までの ms）。WebKit の側のメモリーは、アプリからは読めないので、Mac の Safari の Web インスペクター（設定の「Web インスペクタ」を入れ、Mac につなぐ）か Xcode の Instruments で見る
 
 #### 「スクロール」の欄の見方

@@ -21,7 +21,9 @@ targets:
     type: application
     platform: iOS
     # A shared scheme, for xcodebuild -scheme GashoCanary.
-    scheme: {}
+    scheme:
+      testTargets:
+        - GashoCanaryTests
     sources:
       - path: Sources
       - path: Resources/Assets.xcassets
@@ -37,6 +39,13 @@ targets:
         LSRequiresIPhoneOS: true
         # The app uses no encryption of its own (HTTPS of the system's only), so TestFlight asks nothing.
         ITSAppUsesNonExemptEncryption: false
+        # The page reaches the person's own Gasho server through Swift (Sources/Host), often over plain http:// at a
+        # Tailscale address (100.x) or one of the local network. The same as Gasho.Mobile's (its docs/decisions.md).
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+        NSLocalNetworkUsageDescription: 同じネットワークにある Gasho サーバーに接続するために使います。
+        # The sheet to share a picture offers to save it to the photos.
+        NSPhotoLibraryAddUsageDescription: 共有の画面で選んだ画像を、写真に保存するために使います。
         UILaunchScreen: {}
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
@@ -54,4 +63,22 @@ targets:
         GENERATE_INFOPLIST_FILE: NO
         ENABLE_USER_SCRIPT_SANDBOXING: YES
         # Signed on the command line: ad hoc for the simulator, Apple Distribution for TestFlight (ci/testflight.sh).
+        CODE_SIGN_STYLE: Manual
+  # The tests of Swift's side of `gashoHost`, which run inside the app on the simulator, for its Keychain
+  # (ci/sim-test.sh). They are not in the app that goes to TestFlight.
+  GashoCanaryTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: Tests
+    dependencies:
+      - target: GashoCanary
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.Artofl.gasho.canary.tests
+        TEST_HOST: $(BUILT_PRODUCTS_DIR)/GashoCanary.app/GashoCanary
+        BUNDLE_LOADER: $(TEST_HOST)
+        TARGETED_DEVICE_FAMILY: "1"
+        SWIFT_VERSION: "5.0"
+        GENERATE_INFOPLIST_FILE: YES
         CODE_SIGN_STYLE: Manual
