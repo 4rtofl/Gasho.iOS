@@ -46,6 +46,10 @@ targets:
         NSLocalNetworkUsageDescription: 同じネットワークにある Gasho サーバーに接続するために使います。
         # The sheet to share a picture offers to save it to the photos.
         NSPhotoLibraryAddUsageDescription: 共有の画面で選んだ画像を、写真に保存するために使います。
+        # Only while the app is on TestFlight alone, to take Documents/events.jsonl off the iPhone with the Files app
+        # (EventLog): to be removed before the App Store's review (CONTRIBUTING.md, "審査に出す前に外すもの").
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
         # The app's screen is dark: the status bar's text is to be light, and nothing white shows before it.
         UIUserInterfaceStyle: Dark
         UILaunchScreen:

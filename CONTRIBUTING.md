@@ -54,7 +54,7 @@ gh run view <run の ID> -R 4rtofl/Gasho.iOS --log-failed
 
 | job | どこで | すること |
 | --- | --- | --- |
-| `fmt` | Linux | `reuse lint`。`ci/test_check_events.py`（`ci/check-events.py` が、シミュレーターの Metal の不具合とほかの落ち方を見分けるか、wasm が動き始めないときとログに秘密が出たときに落ちるかの試験）。`ci/gpui-on-main.sh`：固定した Gasho.GPUI のコミットが、Gasho.GPUI の main にあるか（下の「[組み込む Gasho.GPUI](#組み込む-gashogpui)」） |
+| `fmt` | Linux | `reuse lint`。`ci/test_check_events.py`（`ci/check-events.py` が、シミュレーターの Metal の不具合とほかの落ち方を見分けるか、wasm が動き始めないときとログに秘密が出たとき、`Documents` に記録のほかのものがあるときに落ちるかの試験）。`ci/gpui-on-main.sh`：固定した Gasho.GPUI のコミットが、Gasho.GPUI の main にあるか（下の「[組み込む Gasho.GPUI](#組み込む-gashogpui)」） |
 | `web` | Linux | `node --test web/host.test.mjs`：`gashoHost` のページの側の試験（下の「[gashoHost](#gashohost)」）。固定したコミットの Gasho.GPUI を取り（`ci/fetch-gpui.sh`）、アプリを wasm32 に組み、ページとライセンスの文を合わせて `web/dist` にする（`ci/build-web.sh`）。`web/dist` を Artifact `web-dist` に残す。できたページを Chromium（402×874）で開き、登録の画面・セッションの一覧・止まったときの画面を確かめる（`ci/check-page.mjs`）。画像を Artifact `web-shots` に残す |
 | `ios` | macOS（Xcode 26） | `web-dist` を `app/web` に置き、XcodeGen（`app/project.yml`）で作ったプロジェクトをシミュレーター向けに組む。`ci/sim-test.sh` で、`app/Tests` の試験（`gashoHost` の Swift の側と、アプリに入っているページとライセンスの文）を流す。`ci/sim-smoke.sh` でアプリを起動し、ページが wasm を動かし始め、試験が Keychain に残した設定を読めたことを、`ci/check-events.py` で確かめる。最初の画面を描いたか・止まらなかったかも見るが、シミュレーターの Metal の不具合のときは warning にする（下の「[シミュレーターで描けないとき](#シミュレーターで描けないとき)」）。結果を job の要約に書く。画像（`simulator.png`）・アプリの記録（`events.jsonl`）・ログ・クラッシュの報告（`crash-reports/`）・Swift の試験の結果（`tests.log`・`tests.xcresult`）を Artifact `ios-simulator` に残す |
 | `testflight` | macOS（Xcode 26） | main への push と `workflow_dispatch` のときだけ。下の「[TestFlight](#testflight)」の secret がすべてあるときだけ、署名して TestFlight に上げる。無ければ、上げなかったことを job の要約に書いて通る |
@@ -195,11 +195,27 @@ App Store Connect API がキーを断ると（HTTP 401 か 403）、`asc-profile
 5. 添付と共有：写真とファイルを添えて送れるか。会話のファイルを、ほかのアプリに共有できるか。リンクが iPhone のブラウザーで開くか
 6. 通知：許可を聞かれ、許すと通知が出るか。押すと、そのセッションが開くか。アイコンのバッジの数が合うか
 7. 裏からの復帰：アプリを裏に回してしばらく待ち、戻ると、つなぎ直して、そのあいだの会話が出るか
-8. 起動：開いてから最初の画面までが、試作（ビルド 251 で 556 ms）と比べて遅くないか。白い画面がはさまらないか。しばらく使っても、止まったり、読み込み直しになったりしないか
+8. 起動：開いてから最初の画面までが、試作（ビルド 251 で 556 ms）と比べて遅くないか（下の「[起動の記録を取り出す](#起動の記録を取り出す)」）。白い画面がはさまらないか。しばらく使っても、止まったり、読み込み直しになったりしないか
 
 滑らかさの上限は約 60 fps です。120Hz（ProMotion）の iPhone でも、WebKit の既定の設定が WKWebView の描画を約 60 fps に抑え、公開の API では外せません。低電力モードがオンのあいだは、約 30 fps です。
 
+#### 起動の記録を取り出す
+
+起動の時間などの記録（`events.jsonl`）は、iPhone の「ファイル」アプリに出ます。アプリを開くたびに空から書き直すので、見たい起動のあと、アプリを開き直す前に取り出します。
+
+- Gasho から送る：入力欄の添付で「ファイル」を選び、「この iPhone 内」の「Gasho Canary」にある `events.jsonl` を選んで送る
+- ほかへ移す：「ファイル」アプリで同じファイルを開き、共有する
+
+起動の時間は、`"event":"host-ready"` の行の `at`（アプリの起動から最初の画面までの ms）です。トークン・Cookie・設定の中身・会話の文は入りません。フォルダーの中身はすべて「ファイル」アプリに出るので、`Documents` には、ほかのものを書きません（CI の `ci/check-events.py --documents` が確かめる）。
+
 画面がおかしいときは、Mac の Safari の Web インスペクターで、ページの console とメモリーを見られます（iPhone の設定の Safari の詳細で「Web インスペクタ」を入れ、Mac につなぐ）。
+
+### 審査に出す前に外すもの
+
+TestFlight の内部のテストのあいだだけ、次を入れています。App Store の審査に出す前に外します。
+
+- `app/project.yml` の `UIFileSharingEnabled` と `LSSupportsOpeningDocumentsInPlace`：`Documents/events.jsonl` を「ファイル」アプリから取り出すため。外すときは、`app/Tests/BundledPageTests.swift` の `testTheFilesAppShowsTheEventLog` と、上の「[起動の記録を取り出す](#起動の記録を取り出す)」も消す
+- `app/Sources/PageView.swift` の `isInspectable = true`：Mac の Safari の Web インスペクターで、ページを調べるため
 
 ## 著作権とライセンスの表示
 

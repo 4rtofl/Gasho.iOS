@@ -49,7 +49,8 @@ final class Page: NSObject, WKNavigationDelegate, WKUIDelegate {
         // The page's own ground, from before it is loaded: an opaque web view is white until then.
         webView.isOpaque = false
         webView.backgroundColor = UIColor(named: "Background")
-        // Safari's Web Inspector can open the page on a phone connected to a Mac.
+        // Safari's Web Inspector can open the page on a phone connected to a Mac. Only while the app is on TestFlight
+        // alone (CONTRIBUTING.md, "審査に出す前に外すもの").
         webView.isInspectable = true
         webView.load(URLRequest(url: Self.start))
     }

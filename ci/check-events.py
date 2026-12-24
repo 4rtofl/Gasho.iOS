@@ -22,11 +22,15 @@ Metal bug on GitHub's runners (simulator_metal_bug). Then each is a warning, and
                   [--timeout SECONDS] [--log simulator.log] [--crash-folder FOLDER]
   check-events.py --crash-reports FOLDER
   check-events.py --secrets LOG...
+  check-events.py --documents FOLDER
 
 With --wait, it waits (up to --timeout) for an event of that name and fails if none comes; without it, it checks the
 conditions and prints a Markdown summary of what it saw. It exits 1 when a check fails.
 
 With --secrets, it looks for SECRET in the logs instead, and fails when one has it or is not there.
+
+With --documents, it checks that the app's Documents has the event log and nothing else: the Files app shows what is
+there.
 """
 
 import argparse
@@ -272,6 +276,15 @@ def secrets(logs):
     return status
 
 
+def documents(folder):
+    names = sorted(entry.name for entry in folder.iterdir()) if folder.exists() else []
+    if names != ["events.jsonl"]:
+        print(f"::error::Documents, which the Files app shows, has {names}, not events.jsonl alone", file=sys.stderr)
+        return 1
+    print("Documents: events.jsonl alone")
+    return 0
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("events", type=pathlib.Path, nargs="?")
@@ -285,7 +298,10 @@ def main():
     # With a check: the crash reports to tell the simulator's Metal bug by (simulator_metal_bug).
     parser.add_argument("--crash-folder", type=pathlib.Path)
     parser.add_argument("--secrets", type=pathlib.Path, nargs="+")
+    parser.add_argument("--documents", type=pathlib.Path)
     args = parser.parse_args()
+    if args.documents:
+        return documents(args.documents)
     if args.secrets:
         return secrets(args.secrets)
     if args.crash_reports:
