@@ -10,8 +10,8 @@
 #   sim-smoke.sh <GashoCanary.app> <output folder>
 #
 # The output folder gets the screenshot (simulator.png), the shell's events (events.jsonl), its stdout and stderr, the
-# simulator's log of the app and of WebKit, the crash reports written meanwhile (crash-reports/), and the device it ran
-# on. They are kept as an Artifact.
+# simulator's log of the app and of WebKit, the crash reports written meanwhile (crash-reports/), what was logged of the
+# processes that ended (ended.log, only when the drawing failed), and the device it ran on. They are kept as an Artifact.
 #
 # On GitHub's runners the simulator's Metal host crashes on WebGL's draws, so the app draws nothing, or stops as it
 # opens its window; check-events.py then warns that the drawing is to be seen on a device rather than failing, but only
@@ -76,6 +76,24 @@ if ! grep -q '"host-ready"' "$out/events.jsonl" || grep -q '"host-failed"' "$out
     fi
     sleep 1
   done
+  # Why the processes ended, for when no report says so: what launchd, the reporter and the Metal host logged, on the
+  # Mac's side and on the simulator's, and where else reports are. Each for 60 s at most.
+  ended='process == "SimMetalHost" OR process == "ReportCrash" OR process CONTAINS "osanalytics" OR
+    (process BEGINSWITH "launchd" AND (eventMessage CONTAINS "WebKit.GPU" OR eventMessage CONTAINS "SimMetalHost")) OR
+    (process == "kernel" AND (eventMessage CONTAINS "SimMetalHost" OR eventMessage CONTAINS "com.apple.WebKit"))'
+  since="$(date -r "$started" '+%Y-%m-%d %H:%M:%S')"
+  bounded() { perl -e 'alarm 60; exec @ARGV' "$@" 2>&1 | head -c 2000000; }
+  {
+    echo "== the Mac"
+    uname -m
+    bounded system_profiler SPDisplaysDataType
+    bounded /usr/bin/log show --start "$since" --info --debug --style compact --predicate "$ended"
+    echo "== the simulator"
+    bounded xcrun simctl spawn "$udid" log show --start "$since" --info --debug --style compact --predicate "$ended"
+    echo "== reports"
+    find "$HOME/Library/Logs" /Library/Logs/DiagnosticReports "$HOME/Library/Developer/CoreSimulator/Devices/$udid/data/Library/Logs" \
+      -type f -newer "$started" 2>/dev/null
+  } > "$out/ended.log"
 fi
 mkdir -p "$out/crash-reports"
 find "$reports" -type f -newer "$started" \( -name '*.ips' -o -name '*.crash' \) \
@@ -86,6 +104,7 @@ python3 -I "$here/check-events.py" "$out/events.jsonl" --log "$out/simulator.log
   >> "$summary" || status=1
 python3 -I "$here/check-events.py" --crash-reports "$out/crash-reports" >> "$summary" || true
 # The token in the settings the tests left is in nothing logged.
-python3 -I "$here/check-events.py" --secrets "$out/events.jsonl" "$out/stdout.log" "$out/stderr.log" \
-  "$out/simulator.log" || status=1
+logs=("$out/events.jsonl" "$out/stdout.log" "$out/stderr.log" "$out/simulator.log")
+[ ! -f "$out/ended.log" ] || logs+=("$out/ended.log")
+python3 -I "$here/check-events.py" --secrets "${logs[@]}" || status=1
 exit $status
