@@ -78,6 +78,7 @@ final class HostPageTests: XCTestCase {
     override func tearDown() async throws {
         page?.webView.removeFromSuperview()
         page = nil
+        host?.sockets.closeAll()
         host = nil
         window = nil
         store.remove()
@@ -85,9 +86,9 @@ final class HostPageTests: XCTestCase {
     }
 
     /// A page of its own, as when the app starts.
-    private func openPage(sockets: HostSockets = HostSockets()) async throws {
+    private func openPage(sockets: HostSockets? = nil) async throws {
         page?.webView.removeFromSuperview()
-        let host = Host(store: store, notifications: notifications, sockets: sockets)
+        let host = Host(store: store, notifications: notifications, sockets: sockets ?? HostSockets())
         self.host = host
         let page = Page(root: root, host: host)
         page.openOutside = { [weak self] in self?.outside.append($0) }
@@ -254,7 +255,7 @@ final class HostPageTests: XCTestCase {
         }
     }
 
-    // 11
+    // 11 of #14
 
     func testThePersonAllowsNotificationsAndTheBadgeGivenBeforeShows() async throws {
         let phone = Phone()
@@ -284,7 +285,7 @@ final class HostPageTests: XCTestCase {
         XCTAssertEqual(try logged("host-allow-notifications").last as? [String: Bool], ["allowed": false])
     }
 
-    // 12, 13
+    // 12 of #14
 
     private func post(_ name: Notification.Name) {
         NotificationCenter.default.post(name: name, object: UIApplication.shared)
