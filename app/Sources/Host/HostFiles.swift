@@ -29,6 +29,8 @@ final class HostFiles: NSObject {
     var present: @MainActor (UIViewController) -> Bool = HostFiles.presentOverTop
     private let http: HostHTTP
     private var picked: Picked?
+    /// The screen to pick on, until something is picked there or it is closed.
+    private var picking: UIViewController?
 
     init(http: HostHTTP) {
         self.http = http
@@ -65,6 +67,8 @@ final class HostFiles: NSObject {
         configuration.preferredAssetRepresentationMode = .compatible
         let picker = PHPickerViewController(configuration: configuration)
         picker.delegate = self
+        // Swiped away, it tells its own delegate nothing.
+        picker.presentationController?.delegate = self
         show(picker)
     }
 
@@ -77,6 +81,7 @@ final class HostFiles: NSObject {
     }
 
     private func show(_ picker: UIViewController) {
+        picking = picker
         if !present(picker) {
             finish(.failure(HostFailure("ファイルを選ぶ画面を出せません")))
         }
@@ -85,6 +90,7 @@ final class HostFiles: NSObject {
     private func finish(_ result: Result<[File], HostFailure>) {
         let completion = picked
         picked = nil
+        picking = nil
         completion?(result)
     }
 
@@ -246,6 +252,7 @@ extension HostFiles: PHPickerViewControllerDelegate {
     /// With nothing when the person closed it.
     func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
         picker.dismiss(animated: true)
+        picking = nil
         let providers = results.map(\.itemProvider)
         Task {
             await read { try await Self.photos(providers) }
@@ -255,6 +262,7 @@ extension HostFiles: PHPickerViewControllerDelegate {
 
 extension HostFiles: UIDocumentPickerDelegate {
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        picking = nil
         Task {
             await read { try Self.documents(urls) }
         }
@@ -266,8 +274,11 @@ extension HostFiles: UIDocumentPickerDelegate {
 }
 
 extension HostFiles: UIAdaptivePresentationControllerDelegate {
-    /// Swiped away. When the picker has said it was cancelled too, only the first counts.
+    /// Swiped away. Of a screen that has given its answer it counts for nothing: what was picked may still be read, and
+    /// the next screen may be open.
     func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
-        finish(.success([]))
+        if presentationController.presentedViewController === picking {
+            finish(.success([]))
+        }
     }
 }
