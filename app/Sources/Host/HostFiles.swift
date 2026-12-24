@@ -56,7 +56,8 @@ final class HostFiles: NSObject {
         show(alert)
     }
 
-    private func pickPhotos() {
+    /// Not private, nor is the next: tests cannot press the alert's buttons.
+    func pickPhotos() {
         // The picker runs outside the app, which gets only what is picked: it asks for no permission.
         var configuration = PHPickerConfiguration()
         configuration.filter = .images
@@ -67,7 +68,7 @@ final class HostFiles: NSObject {
         show(picker)
     }
 
-    private func pickDocuments() {
+    func pickDocuments() {
         let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.item], asCopy: true)
         picker.allowsMultipleSelection = true
         picker.delegate = self
