@@ -5,7 +5,7 @@
 // Writes the licenses of what others made and the page's app carries, out of Gasho.GPUI's checkout, for them to go into
 // the app with it (ci/build-web.sh):
 //
-//   <name>-OFL.txt     of the fonts and of the icon, as Gasho.GPUI's assets/licenses has them
+//   <font>-….txt       of the fonts and of the icon, as Gasho.GPUI's assets/licenses has them
 //   gasho-gpui.txt     of Gasho.GPUI's own source and of what is copied into it (icons, parts, names), from the
 //                      copyright and license each of its files says (REUSE)
 //   rust-crates.txt    of the Rust crates linked into the wasm module, from each crate's own files

@@ -85,7 +85,7 @@ Swift の側（`app/Sources`）は、したことと結果を、アプリの `Do
 
 `ci/licenses.mjs` が、組んだコミットから、アプリに入るほかの人の著作物のライセンスの文を集めます。アプリの中の `web/licenses` に入ります。
 
-- `*-OFL.txt`：フォントとアイコン（Gasho.GPUI の `assets/licenses`）
+- `gen-interface-jp-OFL.txt` など、フォントの名前のもの：フォントとアイコン（Gasho.GPUI の `assets/licenses`）
 - `gasho-gpui.txt`：Gasho.GPUI のソースに取り込んだもの（アイコン・部品など）。ファイルごとの REUSE の表示から作る
 - `rust-crates.txt`：wasm に入る Rust の crate。crate の中のファイルから作る
 
