@@ -140,7 +140,8 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply {
             reply(nil, nil)
         case "clipboardRead":
             reply(Self.clipboard(UIPasteboard.general), nil)
-        case "ready", "failed":
+        case "running", "ready", "failed":
+            // `at`, which every event has, is the time since the app was launched (EventLog).
             EventLog.shared.write("host-\(type)", [:])
             reply(nil, nil)
         default:

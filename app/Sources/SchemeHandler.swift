@@ -9,8 +9,8 @@ import WebKit
 /// Serves gasho://app/<path> from the page the app bundles (the folder `web`, from web/dist), with the content types
 /// the browser checks (WebAssembly.compileStreaming needs application/wasm, module scripts a JavaScript type).
 ///
-/// It also sends COOP and COEP, which a page with threads (SharedArrayBuffer) would need; the prototype runs on one
-/// thread, so they only let the page show whether it is cross-origin isolated.
+/// It also sends COOP and COEP, which make the page cross-origin isolated. The app runs on one thread and does not need
+/// it; a page with threads (SharedArrayBuffer) would.
 final class SchemeHandler: NSObject, WKURLSchemeHandler {
     /// The page the app bundles.
     static let bundled = Bundle.main.resourceURL!.appendingPathComponent("web", isDirectory: true)
@@ -43,7 +43,7 @@ final class SchemeHandler: NSObject, WKURLSchemeHandler {
         let path = url.path.isEmpty || url.path == "/" ? "index.html" : String(url.path.drop(while: { $0 == "/" }))
         let file = root.appendingPathComponent(path).standardizedFileURL
         // Nothing outside the page's folder.
-        guard file.path.hasPrefix(root.path + "/"), let data = try? Data(contentsOf: file) else {
+        guard file.path.hasPrefix(root.path + "/"), let data = try? Data(contentsOf: file, options: .mappedIfSafe) else {
             respond(task, url: url, status: 404, type: "text/plain; charset=utf-8", body: Data("not found: \(path)".utf8))
             return
         }

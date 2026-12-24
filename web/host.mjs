@@ -27,6 +27,7 @@
 //   { type: "clipboardWrite", text }
 //   { type: "clipboardRead" }                  [{ mime: "text/plain", text } or { mime: "image/…", body }]
 //   { type: "ready" }, { type: "failed" }      only noted; the page is told of them by onReady and onFailed
+//   { type: "running" }                        only noted: the app's wasm module started. index.js posts it itself
 //
 // The shell calls `globalThis.gashoHostEvent(event)`:
 //

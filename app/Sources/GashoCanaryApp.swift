@@ -2,8 +2,8 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-// The prototype's shell (4rtofl/Gasho.iOS#2): one WKWebView over the whole screen, showing the GPUI page the app
-// bundles (web/, from web/dist) through the custom scheme gasho://. GPUI draws under the status bar and the home
+// Gasho Canary for iPhone: one WKWebView over the whole screen, showing Gasho.GPUI's app in the page the app bundles
+// (web/, from web/dist) through the custom scheme gasho://. GPUI draws under the status bar and the home
 // indicator and pads its screen by the safe area itself (env(safe-area-inset-*)).
 
 import SwiftUI

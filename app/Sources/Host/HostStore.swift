@@ -63,7 +63,7 @@ struct HostStore {
         ] as CFDictionary)
     }
 
-    /// What the prototype's screen kept before it went through `gashoHost` (until build 251).
+    /// What the sample's screen kept before it went through `gashoHost` (until build 251).
     static func removePrototypes() {
         HostStore(service: "org.Artofl.gasho.canary.poc").remove()
     }

@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-# The prototype's shell (4rtofl/Gasho.iOS#2). `xcodegen generate` in this folder writes GashoCanary.xcodeproj and
+# Gasho Canary for iPhone. `xcodegen generate` in this folder writes GashoCanary.xcodeproj and
 # Info.plist (both left out of git). The page goes in as the folder `web`: CI copies web/dist there first
 # (.github/workflows/ci.yml).
 name: GashoCanary
@@ -46,7 +46,10 @@ targets:
         NSLocalNetworkUsageDescription: 同じネットワークにある Gasho サーバーに接続するために使います。
         # The sheet to share a picture offers to save it to the photos.
         NSPhotoLibraryAddUsageDescription: 共有の画面で選んだ画像を、写真に保存するために使います。
-        UILaunchScreen: {}
+        # The app's screen is dark: the status bar's text is to be light, and nothing white shows before it.
+        UIUserInterfaceStyle: Dark
+        UILaunchScreen:
+          UIColorName: Background
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
         UISupportedInterfaceOrientations:
