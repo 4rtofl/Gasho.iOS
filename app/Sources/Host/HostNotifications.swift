@@ -27,6 +27,8 @@ final class HostNotifications: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
+    private static let refused = HostFailure("通知が許されていません（iPhone の「設定」で許せます）")
+
     var system = System()
     /// The last one the page gave.
     private var badge: Int?
@@ -60,11 +62,20 @@ final class HostNotifications: NSObject, UNUserNotificationCenterDelegate {
     /// Asks for permission the first time, and throws without it. A badge given before it did not show: it does now.
     func allow() async throws {
         guard try await system.ask() else {
-            throw HostFailure("通知が許されていません（iPhone の「設定」で許せます）")
+            throw Self.refused
         }
         if let badge {
             system.setBadge(badge)
         }
+    }
+
+    /// Why `allow` or `post` threw, for the page.
+    static func reason(_ error: Error) -> String {
+        // iOS tells of a refusal in two ways: with its answer, or with this error.
+        if (error as? UNError)?.code == .notificationsNotAllowed {
+            return refused.message
+        }
+        return (error as? HostFailure)?.message ?? "通知を出せません：\(error.localizedDescription)"
     }
 
     /// One with the id of an earlier one takes its place.

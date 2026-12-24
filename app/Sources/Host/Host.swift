@@ -130,7 +130,7 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply {
                     reply(nil, nil)
                 } catch {
                     EventLog.shared.write("host-allow-notifications", ["allowed": false])
-                    reply(nil, Self.notificationFailure(error))
+                    reply(nil, HostNotifications.reason(error))
                 }
             }
         case "notify":
@@ -148,7 +148,7 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply {
                     reply(nil, nil)
                 } catch {
                     log(false)
-                    reply(nil, Self.notificationFailure(error))
+                    reply(nil, HostNotifications.reason(error))
                 }
             }
         case "notificationsOpened":
@@ -248,10 +248,6 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply {
             in: .page,
             completionHandler: nil
         )
-    }
-
-    private static func notificationFailure(_ error: Error) -> String {
-        (error as? HostFailure)?.message ?? "通知を出せません：\(error.localizedDescription)"
     }
 
     /// WebKit stops the process of a page that is out of sight, but not while a call into the page waits for its answer.
