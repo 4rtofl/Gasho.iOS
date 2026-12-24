@@ -231,6 +231,18 @@ test("notifications go out, and a pressed one's id comes to the callback", async
   assert.deepEqual(pressed, ["s1"]);
 });
 
+test("notifications are allowed by the person, or it rejects with the reason", async () => {
+  let refused = false;
+  const handler = shell({
+    allowNotifications: () => (refused ? Promise.reject(new Error("通知が許されていません")) : null),
+  });
+  const host = await connect(handler);
+  assert.equal(await host.allowNotifications(), undefined);
+  assert.deepEqual(handler.of("allowNotifications"), [{ type: "allowNotifications" }]);
+  refused = true;
+  await assert.rejects(host.allowNotifications(), /許されていません/);
+});
+
 test("a notification that could not be shown rejects with the reason", async () => {
   const host = await connect(shell({ notify: () => Promise.reject(new Error("通知が許されていません")) }));
   await assert.rejects(host.notify({ id: "1", title: "", body: "" }), /許されていません/);
