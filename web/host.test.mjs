@@ -19,6 +19,9 @@ Uint8Array.prototype.toBase64 ??= function toBase64() {
 };
 Uint8Array.fromBase64 ??= (text) => new Uint8Array(Buffer.from(text, "base64"));
 
+// What the host sets on the page, Node has none of.
+globalThis.document = { visibilityState: "visible", hasFocus: () => false };
+
 const bytes = (...values) => new Uint8Array(values);
 const START = { deviceName: "iPhone", config: null };
 
@@ -272,4 +275,13 @@ test("the clipboard goes through the shell", async () => {
   assert.deepEqual([...new Uint8Array(await blob.arrayBuffer())], [137, 80]);
   await assert.rejects(text.getType("text/html"), { name: "NotFoundError" });
   assert.equal(await navigator.clipboard.readText(), "こんにちは");
+});
+
+test("the page has the focus for as long as it is in sight", async () => {
+  await connect(shell());
+  assert.equal(document.hasFocus(), true);
+  document.visibilityState = "hidden";
+  assert.equal(document.hasFocus(), false);
+  document.visibilityState = "visible";
+  assert.equal(document.hasFocus(), true);
 });

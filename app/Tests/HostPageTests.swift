@@ -284,6 +284,12 @@ final class HostPageTests: XCTestCase {
         XCTAssertEqual(image as? String, "image/png \(png.count)")
     }
 
+    /// GPUI takes a page without the focus for a window that is not in use.
+    func testAPageNoFingerHasTouchedHasTheFocus() async throws {
+        let focus = try await js("return document.visibilityState === 'visible' && document.hasFocus()")
+        XCTAssertEqual(focus as? Bool, true)
+    }
+
     /// Not a check: what WebKit's own parts do here, for CONTRIBUTING.md (ci/sim-test.sh puts it in the job's summary).
     func testWhatWKWebViewGivesByItself() async throws {
         // WebKit takes what the shell runs for a finger's tap, for some seconds.
@@ -294,7 +300,7 @@ final class HostPageTests: XCTestCase {
               secureContext: isSecureContext,
               crossOriginIsolated,
               visibilityState: document.visibilityState,
-              hasFocus: document.hasFocus(),
+              hasFocus: Document.prototype.hasFocus.call(document),
               base64: typeof Uint8Array.fromBase64 === "function" && typeof Uint8Array.prototype.toBase64 === "function",
               clipboardAsFromATap,
               clipboardWithoutATap: await facts(),
