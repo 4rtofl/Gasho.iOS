@@ -42,6 +42,11 @@ const CHROMIUM_ARGS = ["--use-angle=swiftshader", "--enable-unsafe-swiftshader",
 /** The app's own ground (Gasho.GPUI, src/ui/theme/palette.rs: `--background`). */
 const GROUND = "rgb(10, 10, 10)";
 const CODE = "ABCD-2345";
+/** After a key or a tap, for the screen to be drawn again: one that comes before is lost. */
+const DRAWN_MS = 400;
+/** Where a finger goes, in the app's screens of the commit in gasho-gpui.commit: see the pictures when they moved. */
+const CHANGE_SERVER = [356, 648];
+const FIRST_SESSION = [200, 600];
 const NOW = Date.now();
 
 const session = (id, title, status, minutes) => ({
@@ -49,6 +54,8 @@ const session = (id, title, status, minutes) => ({
   cwd: "/home/a/web",
   title,
   status,
+  // Launched from Gasho: the home screen lists no other.
+  managed: true,
   gitBranch: "main",
   rcMode: "none",
   prLinks: [],
@@ -75,8 +82,16 @@ const SNAPSHOT = {
   events: [],
   heartbeat: true,
 };
-/** The same without a session. */
-const EMPTY = { ...SNAPSHOT, machines: SNAPSHOT.machines.map((machine) => ({ ...machine, sessions: [] })) };
+const entry = (uuid, role, minutes, text) => ({
+  uuid,
+  ts: new Date(NOW - minutes * 60_000).toISOString(),
+  role,
+  blocks: [{ type: "text", text }],
+});
+const ENTRIES = [
+  entry("u1", "user", 2, "ビルドが落ちています。直してください。"),
+  entry("a1", "assistant", 1, "`Cargo.lock` のバージョンが合っていませんでした。\n\n- バージョンを合わせました\n- CI を流し直しています"),
+];
 
 // As SchemeHandler.swift serves it.
 const TYPES = {
@@ -105,7 +120,7 @@ const pageUrl = `http://127.0.0.1:${files.address().port}/index.html`;
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM, args: CHROMIUM_ARGS });
 mkdirSync(args.out, { recursive: true });
 
-async function until(what, holds, ms = 30_000) {
+async function until(what, holds, ms = 15_000) {
   const end = Date.now() + ms;
   while (!(await holds())) {
     assert.ok(Date.now() < end, `not in ${ms / 1000} s: ${what}`);
@@ -202,7 +217,16 @@ async function open(of, swift) {
   return page;
 }
 
-const shot = (page, name) => page.screenshot({ path: path.join(args.out, `${name}.png`) });
+/** Chromium at times says it cannot take one while the others' pages start: asked again then. */
+async function shot(page, name, tries = 3) {
+  try {
+    await page.screenshot({ path: path.join(args.out, `${name}.png`) });
+  } catch (error) {
+    if (tries === 1) throw error;
+    await page.waitForTimeout(1000);
+    await shot(page, name, tries - 1);
+  }
+}
 
 /** Waits for the app's first screen, for the `times`th time. */
 async function ready(page, swift, times = 1) {
@@ -223,25 +247,24 @@ const hubOf = (known, snapshot = SNAPSHOT) =>
     snapshot,
     answer: (message) =>
       message.type === "transcript.get"
-        ? { type: "transcript.page", machine: message.machine, sessionId: message.sessionId, entries: [], start: 0, total: 0 }
+        ? { type: "transcript.page", machine: message.machine, sessionId: message.sessionId, entries: ENTRIES, start: 0, total: ENTRIES.length }
         : undefined,
   });
 
-/** What is drawn there is a canvas's, so that it is the registration screen shows by its keys: the code, then 「変更」
- * of the server's URL, then 「登録する」 registers the device with the hub. */
+/** What is drawn there is a canvas's, so that it is the registration screen shows by what it does: the code's keys,
+ * 「変更」 of the server's URL, the URL, then Enter registers the device with the hub. */
 async function registers(page, swift, name) {
   const phone = device();
   const hub = await hubOf(phone);
   await shot(page, name);
   await page.keyboard.type(CODE.replace("-", ""), { delay: 40 });
-  await page.waitForTimeout(300);
-  await page.keyboard.press("Tab");
-  await page.keyboard.press("Tab");
-  await page.keyboard.press("Enter");
-  await page.waitForTimeout(300);
+  await page.waitForTimeout(DRAWN_MS);
+  await page.touchscreen.tap(...CHANGE_SERVER);
+  await page.waitForTimeout(DRAWN_MS);
   await page.keyboard.press("Control+a");
+  await page.waitForTimeout(DRAWN_MS);
   await page.keyboard.type(hub.url, { delay: 10 });
-  await page.waitForTimeout(300);
+  await page.waitForTimeout(DRAWN_MS);
   await shot(page, `${name}-filled`);
   await page.keyboard.press("Enter");
   await until("the hub is asked to register it", () => asked(hub, "POST /api/pair") > 0);
@@ -292,6 +315,13 @@ const checks = {
     await until("it connects", () => hub.connections.length > 0);
     await page.waitForTimeout(2000);
     await shot(page, "sessions");
+    // The first of the list opens its conversation.
+    await page.touchscreen.tap(...FIRST_SESSION);
+    const opened = () => hub.connections.flat().find((message) => message.type === "transcript.get");
+    await until("the session is opened", opened);
+    assert.equal(opened().sessionId, "s1");
+    await page.waitForTimeout(1000);
+    await shot(page, "session");
     await hub.close();
   },
 
@@ -331,24 +361,33 @@ const checks = {
 
 const wanted = args.only?.split(",") ?? Object.keys(checks);
 for (const name of wanted) assert.ok(checks[name], `--only knows ${Object.keys(checks).join(", ")}, not ${name}`);
-// Each has a page and a hub of its own, and mostly waits: all at once.
-const results = await Promise.all(
-  wanted.map(async (name) => {
-    let shown;
-    let why;
-    try {
-      await checks[name]((opened) => (shown = opened));
-      assert.deepEqual(shown.said.filter((line) => line.includes("panicked")), []);
-    } catch (error) {
-      why = error.message;
-      if (shown) await shot(shown.page, `${name}-failed`).catch(() => {});
-    }
-    const lines = (shown?.said ?? []).slice(0, 40).map((line) => `  ${line}`);
-    console.log([why === undefined ? `✓ ${name}` : `✗ ${name}: ${why}`, ...lines].join("\n"));
-    await shown?.page.close().catch(() => {});
-    return why === undefined;
-  }),
-);
+async function run(name) {
+  let shown;
+  let why;
+  try {
+    await checks[name]((opened) => (shown = opened));
+    assert.deepEqual(shown.said.filter((line) => line.includes("panicked")), []);
+  } catch (error) {
+    why = error.message;
+    if (shown) await shot(shown.page, `${name}-failed`).catch(() => {});
+    // Of the page's own screen, when the app stopped.
+    const reason = await shown?.page.locator("#stopped p").textContent({ timeout: 100 }).catch(() => undefined);
+    if (reason) why += `\n  the page: ${reason}`;
+  }
+  // What the browser and GPUI say of the renderer is the same each time: only when the check failed.
+  const lines = why === undefined ? [] : (shown?.said ?? []).slice(0, 40).map((line) => `  ${line}`);
+  console.log([why === undefined ? `✓ ${name}` : `✗ ${name}: ${why}`, ...lines].join("\n"));
+  await shown?.page.close().catch(() => {});
+  return why === undefined;
+}
+
+// Each has a page and a hub of its own, and mostly waits: three at a time, as the software renderer takes the CPU.
+const left = [...wanted];
+const results = [];
+const next = async () => {
+  for (let name = left.shift(); name; name = left.shift()) results.push(await run(name));
+};
+await Promise.all([next(), next(), next()]);
 await browser.close();
 files.close();
 process.exit(results.every(Boolean) ? 0 : 1);
