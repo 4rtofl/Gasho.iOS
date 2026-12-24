@@ -119,7 +119,7 @@ gh run download <run の ID> -R 4rtofl/Gasho.iOS -n ios-simulator
 
 ### 前の試作
 
-GPUI の見本の画面と、プラグインの部品（component）を同じ WebView で動かす試し（`plugin/`。WIT・Rust・jco）は、[4rtofl/Gasho.iOS#14](https://github.com/4rtofl/Gasho.iOS/issues/14) で外しました。最後にあったコミットは `3773e77` です（`git show 3773e77:plugin/src/lib.rs`）。
+GPUI の見本の画面と、プラグインの部品（component）を同じ WebView で動かす試し（`plugin/`。WIT・Rust・jco）は、[4rtofl/Gasho.iOS#14](https://github.com/4rtofl/Gasho.iOS/issues/14) で外しました。最後にあったコミットは `8ceb560` です（`git show 8ceb560:plugin/src/lib.rs`）。
 
 ### TestFlight
 
