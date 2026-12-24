@@ -39,8 +39,9 @@ const VERSION = 1;
 
 /**
  * Asks the shell for the device's name and the saved settings, and gives the host the app is to find at
- * `globalThis.gashoHost`. Also has `navigator.clipboard` go through the shell, and `document.hasFocus()` follow whether the page is in sight. Rejects outside the app, and when the
- * settings cannot be read: an app started without them would have the person register again, over the ones there.
+ * `globalThis.gashoHost`. Also has `navigator.clipboard` go through the shell, and `document.hasFocus()` say whether the
+ * page is in sight. Rejects outside the app, and when the settings cannot be read: an app started without them would
+ * have the person register again, over the ones there.
  *
  * `onReady()` and `onFailed(message)` are the page's own, for when the app says it drew its first screen or stopped.
  */
