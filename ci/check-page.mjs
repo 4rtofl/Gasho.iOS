@@ -45,7 +45,9 @@ const CODE = "ABCD-2345";
 /** After a key or a tap, for the screen to be drawn again: one that comes before is lost. */
 const DRAWN_MS = 400;
 /** Where a finger goes, in the app's screens of the commit in gasho-gpui.commit: see the pictures when they moved. */
-const CHANGE_SERVER = [356, 648];
+const CODE_BOX = [60, 334];
+const SERVER_URL = [200, 499];
+const REGISTER = [200, 556];
 const FIRST_SESSION = [200, 600];
 const NOW = Date.now();
 
@@ -251,22 +253,23 @@ const hubOf = (known, snapshot = SNAPSHOT) =>
         : undefined,
   });
 
-/** What is drawn there is a canvas's, so that it is the registration screen shows by what it does: the code's keys,
- * 「変更」 of the server's URL, the URL, then Enter registers the device with the hub. */
+/** What is drawn there is a canvas's, so that it is the registration screen shows by what it does: the code,
+ * the server's URL, then 「登録する」 registers the device with the hub. Each field is tapped first: on a device used by
+ * touch, the app hears the keys only while a field has them. */
 async function registers(page, swift, name) {
   const phone = device();
   const hub = await hubOf(phone);
   await shot(page, name);
-  await page.keyboard.type(CODE.replace("-", ""), { delay: 40 });
-  await page.waitForTimeout(DRAWN_MS);
-  await page.touchscreen.tap(...CHANGE_SERVER);
-  await page.waitForTimeout(DRAWN_MS);
-  await page.keyboard.press("Control+a");
-  await page.waitForTimeout(DRAWN_MS);
-  await page.keyboard.type(hub.url, { delay: 10 });
-  await page.waitForTimeout(DRAWN_MS);
+  const type = async (at, text) => {
+    await page.touchscreen.tap(...at);
+    await page.waitForTimeout(DRAWN_MS);
+    await page.keyboard.type(text, { delay: 40 });
+    await page.waitForTimeout(DRAWN_MS);
+  };
+  await type(CODE_BOX, CODE.replace("-", ""));
+  await type(SERVER_URL, hub.url);
   await shot(page, `${name}-filled`);
-  await page.keyboard.press("Enter");
+  await page.touchscreen.tap(...REGISTER);
   await until("the hub is asked to register it", () => asked(hub, "POST /api/pair") > 0);
   await until("the token is saved", () => swift.config?.includes(phone.token));
   assert.equal(JSON.parse(swift.config).server, hub.url);

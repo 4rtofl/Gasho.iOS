@@ -30,13 +30,14 @@ final class BundledPageTests: XCTestCase {
     // 4rtofl/Gasho.iOS#14, condition 7
 
     func testTheLicensesOfTheFontsAreThere() throws {
-        for (file, holder) in [
-            ("gen-interface-jp-OFL.txt", "Gen Interface JP"),
-            ("liberation-fonts-OFL.txt", "Liberation"),
-            ("noto-emoji-OFL.txt", "Google"),
+        for (file, holder, name) in [
+            ("gen-interface-jp-OFL.txt", "Gen Interface JP", "SIL OPEN FONT LICENSE"),
+            ("liberation-fonts-OFL.txt", "Liberation", "SIL OPEN FONT LICENSE"),
+            ("noto-emoji-OFL.txt", "Google", "SIL OPEN FONT LICENSE"),
+            ("dejavu-fonts-LICENSE.txt", "Tavmjong Bah", "Bitstream Vera Fonts Copyright"),
         ] {
             let license = try text("licenses/\(file)")
-            XCTAssertTrue(license.localizedCaseInsensitiveContains("SIL OPEN FONT LICENSE"), file)
+            XCTAssertTrue(license.localizedCaseInsensitiveContains(name), file)
             XCTAssertTrue(license.contains(holder), file)
         }
     }
