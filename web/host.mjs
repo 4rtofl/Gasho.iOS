@@ -21,6 +21,7 @@
 //   { type: "socketClose", id }                no event of this id comes after it
 //   { type: "pickFiles" }                      [{ name, mime, body }], empty when closed
 //   { type: "shareFile", url, headers, name }  whether the person shared it
+//   { type: "allowNotifications" }             rejects when the person does not allow them
 //   { type: "notify", id, title, body }
 //   { type: "notificationsOpened" }            from now on, `notificationOpened` events come, those pressed before first
 //   { type: "setBadge", count }
@@ -33,6 +34,8 @@
 //
 //   { type: "socket", id, event: SocketEvent }
 //   { type: "notificationOpened", id }
+//
+// In the background the page goes on for as long as its WebSockets are kept, some 25 s (HostSockets.swift).
 //
 // The settings and the headers hold the device's token: nothing here logs what it passes.
 
@@ -139,6 +142,9 @@ export async function connectHost({
     },
     shareFile: ({ url, headers, name }) => post({ type: "shareFile", url, headers, name }),
 
+    async allowNotifications() {
+      await post({ type: "allowNotifications" });
+    },
     async notify({ id, title, body }) {
       await post({ type: "notify", id, title, body });
     },

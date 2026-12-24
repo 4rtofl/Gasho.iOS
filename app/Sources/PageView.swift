@@ -8,7 +8,7 @@ import WebKit
 /// The WKWebView with the page.
 struct PageView: UIViewRepresentable {
     func makeCoordinator() -> Page {
-        Page(root: SchemeHandler.bundled, host: Host(store: HostStore(), notifications: .shared))
+        Page(root: SchemeHandler.bundled, host: Host(store: HostStore(), notifications: .shared, sockets: HostSockets()))
     }
 
     func makeUIView(context: Context) -> WKWebView {

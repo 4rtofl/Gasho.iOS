@@ -31,21 +31,27 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply {
     /// Where the events go. The web view holds its message handlers, so it is not held here.
     weak var webView: WKWebView?
 
-    let sockets = HostSockets()
+    let sockets: HostSockets
     let files: HostFiles
     private let http: HostHTTP
     private let store: HostStore
     private let notifications: HostNotifications
+    /// The calls that keep the page running in the background and have not ended (`keepRunning`).
+    private(set) var holds = 0
 
-    init(store: HostStore, notifications: HostNotifications) {
+    init(store: HostStore, notifications: HostNotifications, sockets: HostSockets) {
         self.store = store
         self.notifications = notifications
+        self.sockets = sockets
         let http = HostHTTP()
         self.http = http
         files = HostFiles(http: http)
         super.init()
         sockets.emit = { [weak self] id, event in
             self?.emit(["type": "socket", "id": id, "event": event.message])
+        }
+        sockets.keepRunning = { [weak self] keep in
+            self?.keepRunning(keep)
         }
     }
 
@@ -116,15 +122,33 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply {
                     reply(nil, failure.message)
                 }
             }
+        case "allowNotifications":
+            Task {
+                do {
+                    try await notifications.allow()
+                    EventLog.shared.write("host-allow-notifications", ["allowed": true])
+                    reply(nil, nil)
+                } catch {
+                    EventLog.shared.write("host-allow-notifications", ["allowed": false])
+                    reply(nil, Self.notificationFailure(error))
+                }
+            }
         case "notify":
+            let background = sockets.backgroundMs
+            let log = { (posted: Bool) in
+                var fields: [String: Any] = ["posted": posted]
+                // Not there in the foreground.
+                fields["backgroundMs"] = background
+                EventLog.shared.write("host-notify", fields)
+            }
             Task {
                 do {
                     try await notifications.post(id: text("id"), title: text("title"), body: text("body"))
-                    EventLog.shared.write("host-notify", ["posted": true])
+                    log(true)
                     reply(nil, nil)
                 } catch {
-                    EventLog.shared.write("host-notify", ["posted": false])
-                    reply(nil, (error as? HostFailure)?.message ?? "通知を出せません：\(error.localizedDescription)")
+                    log(false)
+                    reply(nil, Self.notificationFailure(error))
                 }
             }
         case "notificationsOpened":
@@ -224,6 +248,38 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply {
             in: .page,
             completionHandler: nil
         )
+    }
+
+    private static func notificationFailure(_ error: Error) -> String {
+        (error as? HostFailure)?.message ?? "通知を出せません：\(error.localizedDescription)"
+    }
+
+    /// WebKit stops the process of a page that is out of sight, but not while a call into the page waits for its answer.
+    /// So one waits, for as long as the page is to go on in the background.
+    private func keepRunning(_ keep: Bool) {
+        guard let webView else {
+            return
+        }
+        guard keep else {
+            webView.callAsyncJavaScript(
+                "globalThis.gashoHostLetGo?.();",
+                arguments: [:],
+                in: nil,
+                in: .page,
+                completionHandler: nil
+            )
+            return
+        }
+        holds += 1
+        webView.callAsyncJavaScript(
+            "await new Promise((letGo) => { globalThis.gashoHostLetGo = letGo; });",
+            arguments: [:],
+            in: nil,
+            in: .page
+        ) { [weak self] _ in
+            // Also when the page went away.
+            self?.holds -= 1
+        }
     }
 
     /// What is on the clipboard, as the page's `navigator.clipboard.read()` gives it: the text, or else the image, in a
