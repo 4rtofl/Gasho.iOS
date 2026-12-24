@@ -36,6 +36,7 @@ there.
 import argparse
 import json
 import pathlib
+import re
 import sys
 import time
 
@@ -95,7 +96,28 @@ def wait(path, name, timeout, optional=False, crash_since=None):
     return 1
 
 
-def simulator_metal_bug(folder):
+def crashed_gpu_processes(log):
+    """The process ids of WebKit's GPU processes that crashed, from the simulator's log."""
+    if log is None or not log.exists():
+        return set()
+    return {int(pid) for pid in re.findall(r"gpuProcessDidExit: PID=(\d+), reason=Crash", log.read_text(errors="replace"))}
+
+
+def report_body(report):
+    """What a crash report says (.ips: a JSON header line, then a JSON body), or None when it cannot be read."""
+    try:
+        return json.loads(report.read_text(errors="replace").partition("\n")[2])
+    except ValueError:
+        return None
+
+
+def reported(folder, log):
+    """Whether each of WebKit's GPU processes that crashed has its report in the folder."""
+    bodies = [report_body(report) for report in folder.glob("com.apple.WebKit.GPU*.ips")] if folder.exists() else []
+    return crashed_gpu_processes(log) <= {body.get("pid") for body in bodies if body}
+
+
+def simulator_metal_bug(folder, log=None):
     """The crash reports that show the simulator's Metal bug, or [] when they do not all show it.
 
     On GitHub's macOS runners (VMs with a paravirtual GPU), the simulator's Metal host (SimMetalHost, on the Mac's side)
@@ -109,29 +131,37 @@ def simulator_metal_bug(folder):
     of those, and every other report is that abort; any other crash is not, nor is any crash of the app (GashoCanary)
     or the page (com.apple.WebKit.WebContent), the abort included. The assert's report may be missing (run
     50636644202 collected only a null in deleteObject), and so may WebKit's.
+
+    On the Intel ones the Metal host stays, and WebKit's GPU process itself dereferences null in the simulator's driver as
+    it draws with a shader (MTLSimIndirectArgumentBufferLayout, from ANGLE's newArgumentEncoderWithBufferIndex): run
+    51656689568, the same frames for Gasho.GPUI's page and for plain WebGL2 pages that draw one triangle, and no crash
+    for a page that only clears. Counted as that bug only when each GPU process that crashed, by the log, has its own
+    report and it shows that null, so that neither a crash without a report nor a report of an earlier launch passes.
+    There Spotlight and others of the system's also abort, whatever the page draws, on an assert of Metal's loader
+    (MTLLoader sliceIDForDevice): that explains nothing, and does not matter either.
     """
     reports = sorted(folder.glob("*.ips")) if folder and folder.exists() else []
     named = []
     host = False
+    explained = set()
     for report in reports:
         name = report.name
         # The app and the page must not crash, whatever the reason.
         if name.startswith(("GashoCanary", "com.apple.WebKit.WebContent")):
             return []
-        _, _, body = report.read_text(errors="replace").partition("\n")
-        try:
-            body = json.loads(body)
-        except ValueError:
+        body = report_body(report)
+        if body is None:
             return []
         threads = body.get("threads") or []
         faulting = body.get("faultingThread")
         frames = threads[faulting].get("frames") or [] if isinstance(faulting, int) and faulting < len(threads) else []
         images = body.get("usedImages") or []
-        places = " ".join(
+        each = [
             f"{images[frame['imageIndex']].get('name', '') if 0 <= frame.get('imageIndex', -1) < len(images) else ''}"
             f":{frame.get('symbol', '')}"
             for frame in frames
-        )
+        ]
+        places = " ".join(each)
         exception = body.get("exception") or {}
         if name.startswith("SimMetalHost"):
             assertion = "MTLReportFailure" in places and (
@@ -140,6 +170,16 @@ def simulator_metal_bug(folder):
             null = exception.get("type") == "EXC_BAD_ACCESS" and "MTLSimApplicationContext::" in places
             host = True
             known = assertion or null
+        elif (
+            name.startswith("com.apple.WebKit.GPU")
+            and exception.get("type") == "EXC_BAD_ACCESS"
+            and each
+            and each[0].startswith("MTLSimDriver:-[MTLSimIndirectArgumentBufferLayout initWithDevice:")
+        ):
+            explained.add(body.get("pid"))
+            known = True
+        elif not name.startswith("com.apple.WebKit") and "+[MTLLoader sliceIDForDevice:" in places:
+            known = "MTLReportFailure" in places
         else:
             # Any other process using the simulator's Metal (WebKit's GPU process, iconservicesagent) aborts on the
             # lost connection to the host.
@@ -147,7 +187,8 @@ def simulator_metal_bug(folder):
         if not known:
             return []
         named.append(name)
-    return named if host else []
+    crashed = crashed_gpu_processes(log)
+    return named if host or (crashed and crashed <= explained) else []
 
 
 def check(path, log, crash_folder=None):
@@ -192,12 +233,12 @@ def check(path, log, crash_folder=None):
             failures.append(f"{name}: {json.dumps(event, ensure_ascii=False)}")
 
     if drawing:
-        known = simulator_metal_bug(crash_folder)
+        known = simulator_metal_bug(crash_folder, log)
         if known:
             lines += [
                 "",
                 "> [!WARNING]",
-                "> シミュレーターの Metal の不具合（SimMetalHost が WebGL の shader の draw で落ちる）のため、描画は"
+                "> シミュレーターの Metal の不具合（WebGL の shader の draw で落ちる）のため、描画は"
                 "`web` の job の Chromium と実機で見ます（CONTRIBUTING.md の「iPhone で確かめる」）。",
                 f"> クラッシュの報告：{', '.join(known)}。",
             ]
@@ -297,6 +338,8 @@ def main():
     parser.add_argument("--crash-reports", type=pathlib.Path)
     # With a check: the crash reports to tell the simulator's Metal bug by (simulator_metal_bug).
     parser.add_argument("--crash-folder", type=pathlib.Path)
+    # With --log: whether the crash reports of the GPU processes that crashed are in the folder yet (exit 1: not yet).
+    parser.add_argument("--reported", type=pathlib.Path)
     parser.add_argument("--secrets", type=pathlib.Path, nargs="+")
     parser.add_argument("--documents", type=pathlib.Path)
     args = parser.parse_args()
@@ -304,6 +347,8 @@ def main():
         return documents(args.documents)
     if args.secrets:
         return secrets(args.secrets)
+    if args.reported:
+        return 0 if reported(args.reported, args.log) else 1
     if args.crash_reports:
         return crash_reports(args.crash_reports)
     if args.wait:

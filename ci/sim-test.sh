@@ -32,6 +32,21 @@ for _ in $(seq 30); do
   sleep 1
 done
 
+# On Intel, macOS takes minutes to write the first report of a crash in the simulator, and seconds for the next ones.
+# ci/sim-smoke.sh needs the report of the one it is sure to see (check-events.py, simulator_metal_bug): so the app is
+# opened once first, for its GPU process to crash, and the first report is written while the tests run. Whether it
+# crashes does not matter here. The app is then removed, with what it wrote.
+if [ "$(uname -m)" = x86_64 ]; then
+  xcrun simctl install "$udid" "$derived/Build/Products/Release-iphonesimulator/GashoCanary.app"
+  xcrun simctl launch "$udid" "$bundle"
+  for _ in $(seq 180); do
+    grep -q "gpuProcessDidExit" "$out/tests-simulator.log" && break
+    sleep 1
+  done
+  xcrun simctl terminate "$udid" "$bundle" 2>/dev/null || true
+  xcrun simctl uninstall "$udid" "$bundle"
+fi
+
 status=0
 xcodebuild test-without-building -xctestrun "$(ls "$derived"/Build/Products/*.xctestrun)" \
   -destination "id=$udid" -parallel-testing-enabled NO -resultBundlePath "$out/tests.xcresult" \

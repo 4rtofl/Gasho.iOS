@@ -10,10 +10,10 @@
 #   sim-smoke.sh <GashoCanary.app> <output folder>
 #
 # The output folder gets the screenshot (simulator.png), the shell's events (events.jsonl), its stdout and stderr, the
-# simulator's log of the app and of WebKit, the crash reports written meanwhile (crash-reports/), what was logged of the
-# processes that ended (ended.log, only when the drawing failed), and the device it ran on. They are kept as an Artifact.
+# simulator's log of the app and of WebKit, the crash reports written meanwhile (crash-reports/), and the device it ran
+# on. They are kept as an Artifact.
 #
-# On GitHub's runners the simulator's Metal host crashes on WebGL's draws, so the app draws nothing, or stops as it
+# On GitHub's runners the simulator's Metal crashes on WebGL's draws, so the app draws nothing, or stops as it
 # opens its window; check-events.py then warns that the drawing is to be seen on a device rather than failing, but only
 # when the crash reports show that bug.
 set -uo pipefail
@@ -65,35 +65,27 @@ xcrun simctl terminate "$udid" "$bundle" 2>/dev/null || true
 
 # The crash reports the run made: WebKit's GPU process's, and the simulator's Metal host's on the Mac's side. They are
 # written a while after the crash (50 s in run 50630252357): when the app did not draw its first screen, or stopped, wait
-# up to 120 s for the Metal host's report, then a little more for the others.
+# up to 120 s for the Metal host's report, then a little more for the others. On Intel, up to 600 s for WebKit's: the
+# first report on a Mac took 6 to 10 minutes there, the next ones 10 s (run 51656689568); ci/sim-test.sh has the first
+# one written while the tests run.
 reports="$HOME/Library/Logs/DiagnosticReports"
 if ! grep -q '"host-ready"' "$out/events.jsonl" || grep -q '"host-failed"' "$out/events.jsonl" \
   || grep -q "gpuProcessExited: reason=Crash" "$out/simulator.log"; then
-  for _ in $(seq 120); do
-    if find "$reports" -type f -newer "$started" -name 'SimMetalHost*.ips' 2>/dev/null | grep -q .; then
+  limit=$((SECONDS + 120))
+  [ "$(uname -m)" != x86_64 ] || limit=$((SECONDS + 600))
+  while [ "$SECONDS" -lt "$limit" ]; do
+    if [ -n "$(find "$reports" -type f -newer "$started" -name 'SimMetalHost*.ips' 2>/dev/null)" ]; then
       sleep 15
+      break
+    fi
+    # On Intel the Metal host stays: WebKit's own reports are what is waited for.
+    if [ "$(uname -m)" = x86_64 ] && python3 -I "$here/check-events.py" --reported "$reports" --log "$out/simulator.log"
+    then
+      sleep 2
       break
     fi
     sleep 1
   done
-  # Why the processes ended, for when no report says so: what launchd, the reporter and the Metal host logged, on the
-  # Mac's side and on the simulator's, and where else reports are. Each for 60 s at most.
-  ended='process == "SimMetalHost" OR process == "ReportCrash" OR process CONTAINS "osanalytics" OR
-    (process BEGINSWITH "launchd" AND (eventMessage CONTAINS "WebKit.GPU" OR eventMessage CONTAINS "SimMetalHost")) OR
-    (process == "kernel" AND (eventMessage CONTAINS "SimMetalHost" OR eventMessage CONTAINS "com.apple.WebKit"))'
-  since="$(date -r "$started" '+%Y-%m-%d %H:%M:%S')"
-  bounded() { perl -e 'alarm 60; exec @ARGV' "$@" 2>&1 | head -c 2000000; }
-  {
-    echo "== the Mac"
-    uname -m
-    bounded system_profiler SPDisplaysDataType
-    bounded /usr/bin/log show --start "$since" --info --debug --style compact --predicate "$ended"
-    echo "== the simulator"
-    bounded xcrun simctl spawn "$udid" log show --start "$since" --info --debug --style compact --predicate "$ended"
-    echo "== reports"
-    find "$HOME/Library/Logs" /Library/Logs/DiagnosticReports "$HOME/Library/Developer/CoreSimulator/Devices/$udid/data/Library/Logs" \
-      -type f -newer "$started" 2>/dev/null
-  } > "$out/ended.log"
 fi
 mkdir -p "$out/crash-reports"
 find "$reports" -type f -newer "$started" \( -name '*.ips' -o -name '*.crash' \) \
@@ -104,7 +96,6 @@ python3 -I "$here/check-events.py" "$out/events.jsonl" --log "$out/simulator.log
   >> "$summary" || status=1
 python3 -I "$here/check-events.py" --crash-reports "$out/crash-reports" >> "$summary" || true
 # The token in the settings the tests left is in nothing logged.
-logs=("$out/events.jsonl" "$out/stdout.log" "$out/stderr.log" "$out/simulator.log")
-[ ! -f "$out/ended.log" ] || logs+=("$out/ended.log")
-python3 -I "$here/check-events.py" --secrets "${logs[@]}" || status=1
+python3 -I "$here/check-events.py" --secrets "$out/events.jsonl" "$out/stdout.log" "$out/stderr.log" \
+  "$out/simulator.log" || status=1
 exit $status
