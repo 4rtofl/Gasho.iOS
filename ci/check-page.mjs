@@ -37,6 +37,8 @@ const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_CORE 
 
 /** An iPhone 17's, in CSS pixels. */
 const VIEWPORT = { width: 402, height: 874 };
+/** What its status bar and its home indicator take of the screen (env(safe-area-inset-*)). */
+const INSETS = { top: 62, topMax: 62, bottom: 34, bottomMax: 34 };
 /** The software renderer: a runner has no GPU. */
 const CHROMIUM_ARGS = ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"];
 /** The app's own ground (Gasho.GPUI, src/ui/theme/palette.rs: `--background`). */
@@ -45,10 +47,10 @@ const CODE = "ABCD-2345";
 /** After a key or a tap, for the screen to be drawn again: one that comes before is lost. */
 const DRAWN_MS = 400;
 /** Where a finger goes, in the app's screens of the commit in gasho-gpui.commit: see the pictures when they moved. */
-const CODE_BOX = [60, 334];
-const SERVER_URL = [200, 499];
-const REGISTER = [200, 556];
-const FIRST_SESSION = [200, 600];
+const CODE_BOX = [60, 348];
+const SERVER_URL = [200, 513];
+const REGISTER = [200, 570];
+const FIRST_SESSION = [200, 648];
 const NOW = Date.now();
 
 const session = (id, title, status, minutes) => ({
@@ -205,6 +207,7 @@ async function open(of, swift) {
     locale: "ja-JP",
   });
   const page = await context.newPage();
+  await (await context.newCDPSession(page)).send("Emulation.setSafeAreaInsetsOverride", { insets: INSETS });
   const said = [];
   swift.page = page;
   of({ page, said });
