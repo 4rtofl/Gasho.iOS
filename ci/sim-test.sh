@@ -37,6 +37,7 @@ done
 # opened once first, for its GPU process to crash, and the first report is written while the tests run. Whether it
 # crashes does not matter here. The app is then removed, with what it wrote.
 if [ "$(uname -m)" = x86_64 ]; then
+  echo "Opening the app once, for the first crash report"
   xcrun simctl install "$udid" "$derived/Build/Products/Release-iphonesimulator/GashoCanary.app"
   xcrun simctl launch "$udid" "$bundle"
   for _ in $(seq 180); do
@@ -47,6 +48,8 @@ if [ "$(uname -m)" = x86_64 ]; then
   xcrun simctl uninstall "$udid" "$bundle"
 fi
 
+# What it says meanwhile goes to tests.log.
+echo "Running the tests"
 status=0
 xcodebuild test-without-building -xctestrun "$(ls "$derived"/Build/Products/*.xctestrun)" \
   -destination "id=$udid" -parallel-testing-enabled NO -resultBundlePath "$out/tests.xcresult" \

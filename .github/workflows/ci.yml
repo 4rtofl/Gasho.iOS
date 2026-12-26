@@ -132,7 +132,9 @@ jobs:
     # fails the job after 15 minutes. Xcode 27 comes only on the arm64 ones: back to those once uploads need it (the iOS
     # 27 SDK, April 2027).
     runs-on: macos-26-intel
-    timeout-minutes: 40
+    # More than the limits of its steps below: a job that is cut off itself leaves neither its log nor its Artifact (run
+    # 51864769266, where the tests' step did not end).
+    timeout-minutes: 50
     env:
       XCODEGEN_VERSION: 2.49.1
       XCODEGEN_SHA256: 85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b
@@ -161,10 +163,13 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      # 10 to 18 minutes on Intel in the runs that passed it.
       - name: Test Swift's side and what the app bundles
+        timeout-minutes: 25
         run: ci/sim-test.sh app/build simulator
       - name: Start on the simulator and check
         if: always() && steps.build.outcome == 'success'
+        timeout-minutes: 18
         run: ci/sim-smoke.sh app/build/Build/Products/Release-iphonesimulator/GashoCanary.app simulator
       - uses: actions/upload-artifact@v4
         if: always()
