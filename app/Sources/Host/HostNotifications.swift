@@ -5,13 +5,33 @@
 import UIKit
 import UserNotifications
 
-/// The notifications of this device alone (`notify`, `onNotificationOpened` and `setBadge` of web/host.mjs). The app
-/// decides when one is due, so they show while it is open too.
+/// The notifications of this device alone (`allowNotifications`, `notify`, `onNotificationOpened` and `setBadge` of
+/// web/host.mjs). The app decides when one is due, so they show while it is open too.
 @MainActor
 final class HostNotifications: NSObject, UNUserNotificationCenterDelegate {
     /// The notification center's delegate from the app's launch on (AppDelegate): a press may be what launches it.
     static let shared = HostNotifications()
 
+    /// What is asked of iOS. Tests give their own: they cannot answer its question to the person.
+    struct System {
+        /// Asks the person the first time; from then on, what they answered or set since.
+        var ask: @MainActor () async throws -> Bool = {
+            try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])
+        }
+        var add: @MainActor (UNNotificationRequest) async throws -> Void = {
+            try await UNUserNotificationCenter.current().add($0)
+        }
+        var setBadge: @MainActor (Int) -> Void = {
+            // Without permission for badges there is none, and nothing to tell the page.
+            UNUserNotificationCenter.current().setBadgeCount($0, withCompletionHandler: nil)
+        }
+    }
+
+    private static let refused = HostFailure("通知が許されていません（iPhone の「設定」で許せます）")
+
+    var system = System()
+    /// The last one the page gave.
+    private var badge: Int?
     private var listener: (@MainActor (String) -> Void)?
     /// Pressed while no page listened: before the app started, or while its page was loaded again.
     private var waiting: [String] = []
@@ -39,23 +59,40 @@ final class HostNotifications: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
-    /// Asks for permission the first time. One with the id of an earlier one takes its place.
-    func post(id: String, title: String, body: String) async throws {
-        let center = UNUserNotificationCenter.current()
-        guard try await center.requestAuthorization(options: [.alert, .sound, .badge]) else {
-            throw HostFailure("通知が許されていません（iPhone の「設定」で許せます）")
+    /// Asks for permission the first time, and throws without it. A badge given before it did not show: it does now.
+    func allow() async throws {
+        guard try await system.ask() else {
+            throw Self.refused
         }
+        if let badge {
+            system.setBadge(badge)
+        }
+    }
+
+    /// Why `allow` or `post` threw, for the page.
+    static func reason(_ error: Error) -> String {
+        // iOS tells of a refusal in two ways: with its answer, or with this error.
+        if (error as? UNError)?.code == .notificationsNotAllowed {
+            return refused.message
+        }
+        return (error as? HostFailure)?.message ?? "通知を出せません：\(error.localizedDescription)"
+    }
+
+    /// One with the id of an earlier one takes its place.
+    func post(id: String, title: String, body: String) async throws {
+        try await allow()
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body
         content.sound = .default
         content.userInfo = ["id": id]
-        try await center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
+        try await system.add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
     }
 
     func setBadge(_ count: Int) {
-        // Without permission for badges there is none, and nothing to tell the page.
-        UNUserNotificationCenter.current().setBadgeCount(max(count, 0), withCompletionHandler: nil)
+        let count = max(count, 0)
+        badge = count
+        system.setBadge(count)
     }
 
     nonisolated func userNotificationCenter(

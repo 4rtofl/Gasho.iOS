@@ -8,7 +8,7 @@ import WebKit
 /// The WKWebView with the page.
 struct PageView: UIViewRepresentable {
     func makeCoordinator() -> Page {
-        Page(root: SchemeHandler.bundled, host: Host(store: HostStore(), notifications: .shared))
+        Page(root: SchemeHandler.bundled, host: Host(store: HostStore(), notifications: .shared, sockets: HostSockets()))
     }
 
     func makeUIView(context: Context) -> WKWebView {
@@ -18,8 +18,7 @@ struct PageView: UIViewRepresentable {
     func updateUIView(_ webView: WKWebView, context: Context) {}
 }
 
-/// Owns the web view with its custom scheme and its message handlers, `gashoHost` (Host) and the prototype's own
-/// (Adapter), and pushes the app's memory and Low Power Mode to the page once a second.
+/// Owns the web view with its custom scheme and its message handler, `gashoHost` (Host).
 ///
 /// The web view shows the app's own page only. A link to elsewhere opens in the iPhone's default browser.
 @MainActor
@@ -29,26 +28,13 @@ final class Page: NSObject, WKNavigationDelegate, WKUIDelegate {
     let webView: WKWebView
     /// Opens a link outside the app. Tests take the URL instead.
     var openOutside: @MainActor (URL) -> Void = { UIApplication.shared.open($0) }
-    private var statusTimer: Timer?
 
     init(root: URL, host: Host) {
         let configuration = WKWebViewConfiguration()
         configuration.setURLSchemeHandler(SchemeHandler(root: root), forURLScheme: "gasho")
         // The app may open a link after the finger's tap is over, when WebKit no longer lets `window.open` through.
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = true
-        let content = configuration.userContentController
-        // What the page is given before its scripts run: when the app's process started, for the time to the first
-        // frame, the app's memory (filled in by the timer, which also adds `lowPower`), and whether to touch its own
-        // screen once it has reported (CI launches the app with -GashoExercise: ci/sim-smoke.sh).
-        let exercise = ProcessInfo.processInfo.arguments.contains("-GashoExercise")
-        content.addUserScript(WKUserScript(
-            source: "globalThis.gashoShell = { launchedAtMs: \(Launch.processStartMs), memory: \"\", exercise: \(exercise) };",
-            injectionTime: .atDocumentStart,
-            forMainFrameOnly: true,
-            in: .page
-        ))
-        content.addScriptMessageHandler(Adapter(), contentWorld: .page, name: "gasho")
-        content.addScriptMessageHandler(host, contentWorld: .page, name: Host.name)
+        configuration.userContentController.addScriptMessageHandler(host, contentWorld: .page, name: Host.name)
 
         webView = WKWebView(frame: .zero, configuration: configuration)
         super.init()
@@ -60,31 +46,13 @@ final class Page: NSObject, WKNavigationDelegate, WKUIDelegate {
         webView.scrollView.isScrollEnabled = false
         webView.scrollView.bounces = false
         webView.scrollView.contentInsetAdjustmentBehavior = .never
-        webView.backgroundColor = .white
-        webView.isOpaque = true
-        // Safari's Web Inspector can open the page on a phone connected to a Mac.
+        // The page's own ground, from before it is loaded: an opaque web view is white until then.
+        webView.isOpaque = false
+        webView.backgroundColor = UIColor(named: "Background")
+        // Safari's Web Inspector can open the page on a phone connected to a Mac. Only while the app is on TestFlight
+        // alone (CONTRIBUTING.md, "審査に出す前に外すもの").
         webView.isInspectable = true
         webView.load(URLRequest(url: Self.start))
-
-        statusTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.pushStatus() }
-        }
-    }
-
-    private func pushStatus() {
-        let memory = Self.jsString(Memory.footprintText())
-        // WebKit draws at half its rate then, about 30 fps; the page shows it next to its own.
-        let lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
-        webView.evaluateJavaScript(
-            "globalThis.gashoShell && Object.assign(globalThis.gashoShell, { memory: \(memory), lowPower: \(lowPower) });",
-            completionHandler: nil
-        )
-    }
-
-    private static func jsString(_ text: String) -> String {
-        let data = try? JSONSerialization.data(withJSONObject: [text])
-        let array = data.flatMap { String(data: $0, encoding: .utf8) } ?? "[\"\"]"
-        return "\(array)[0]"
     }
 
     // The `async` form, which is told apart from the others by its name alone: a near miss of the delegate's optional

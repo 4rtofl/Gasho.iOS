@@ -2,9 +2,9 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-# Checks every pull request and every push to main: the license notices and the Rust format (fmt), the prototype's
-# page built for wasm32 and its screen tested on Linux (web), and the app built for the iOS simulator, started there
-# and photographed (ios).
+# Checks every pull request and every push to main: the license notices and the pinned Gasho.GPUI (fmt), the page with
+# Gasho.GPUI's app built for wasm32 and opened in Chromium on Linux (web), and the app built for the iOS simulator,
+# tested and started there (ios).
 # On main and when run by hand, it also signs the app and uploads it to TestFlight, if the Apple secrets are there
 # (testflight; 4rtofl/Gasho.iOS#2).
 name: CI
@@ -12,10 +12,17 @@ name: CI
 on:
   # Not limited to a base branch, so that a pull request stacked on another one is checked too.
   pull_request:
+    # ready_for_review: a draft may have a Gasho.GPUI that is not on its main yet, any other may not (fmt).
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
-  # Run by hand on main to upload to TestFlight, for one, once the secrets are in.
+  # Run by hand to upload a branch's build to TestFlight, or main's again.
   workflow_dispatch:
+    inputs:
+      skip_ios:
+        description: シミュレーターの確かめ（ios）を飛ばして、web が通ったら TestFlight に上げる
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -26,55 +33,63 @@ concurrency:
   group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# fmt, web and ios are required checks, by name, of the commit whichever run made them. So a job that checks less than a
+# pull request's has another name: a skipped `ios` would count as passed, and so would the `fmt` of a run by hand, which
+# only warns of a Gasho.GPUI that is not on its main.
 jobs:
   fmt:
-    name: fmt
+    name: ${{ github.event_name == 'workflow_dispatch' && 'fmt (by hand)' || 'fmt' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       # Every file says its copyright and license (REUSE: https://reuse.software/; REUSE.toml for the files that cannot
       # hold a comment).
       - run: pipx run reuse==6.3.0 lint
-      - run: cargo fmt --all --check
       # How ci/check-events.py tells the simulator's Metal bug from other crashes.
       - run: python3 -B -I ci/test_check_events.py
+      # What goes into main has a Gasho.GPUI of its main (gasho-gpui.commit).
+      - run: ci/gpui-on-main.sh ${{ (github.event_name == 'workflow_dispatch' || github.event.pull_request.draft) && '--draft' || '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
 
-  # The page the app bundles: the GPUI module (web), the plugin's component turned into JavaScript (plugin), and the
-  # fonts (ci/build-web.sh). Then the tests of how the page's screen is laid out and scrolls.
+  # The page the app bundles: Gasho.GPUI's app at the commit in gasho-gpui.commit, built with its own script, and the
+  # page around it (ci/build-web.sh). Then the page in Chromium at the size of an iPhone, with stand-ins for the Swift
+  # side and for gasho-hub (ci/check-page.mjs); the pictures are in the Artifact web-shots.
   web:
     name: web
     runs-on: ubuntu-latest
-    env:
-      TRUNK_VERSION: v0.22.2
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      # Installs the toolchain of rust-toolchain.toml (stable, with wasm32-unknown-unknown).
-      - run: rustup show active-toolchain || rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
       # The page's side of `globalThis.gashoHost`, with a stand-in for WebKit's message handler.
       - run: node --test web/host.test.mjs
-      - name: Install Trunk
-        run: |
-          curl -fsSL --retry 3 -o trunk.tar.gz \
-            "https://github.com/trunk-rs/trunk/releases/download/$TRUNK_VERSION/trunk-x86_64-unknown-linux-gnu.tar.gz"
-          curl -fsSL --retry 3 -o trunk.tar.gz.sha256 \
-            "https://github.com/trunk-rs/trunk/releases/download/$TRUNK_VERSION/trunk-x86_64-unknown-linux-gnu.tar.gz.sha256"
-          echo "$(cut -d' ' -f1 trunk.tar.gz.sha256)  trunk.tar.gz" | sha256sum -c -
-          mkdir -p "$HOME/.local/bin"
-          tar xzf trunk.tar.gz -C "$HOME/.local/bin"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - run: ci/fetch-gpui.sh
+      # What Gasho.GPUI's script built, kept for the same commit and the same scripts of ours.
+      - uses: actions/cache/restore@v4
+        id: built
+        with:
+          path: target/gasho-gpui-web
+          key: gasho-gpui-web-${{ hashFiles('gasho-gpui.commit', 'ci/build-web.sh', 'ci/licenses.mjs') }}
+      - uses: Swatinem/rust-cache@v2
+        if: steps.built.outputs.cache-hit != 'true'
+        with:
+          workspaces: target/gasho-gpui
       - run: ci/build-web.sh
-      # A finger over the screen's scroll area and a keyboard over its input, in GPUI's test window (web/src/lib.rs), and
-      # the numbers of a scroll (web/src/scroll_stats.rs). On Linux, since the simulator cannot draw the page; after
-      # build-web.sh, which puts egpui where Cargo.toml says.
-      - run: cargo test --locked -p gasho-ios-web --lib
+      # Before the checks, so that one that fails does not lose it.
+      - uses: actions/cache/save@v4
+        if: steps.built.outputs.cache-hit != 'true'
+        with:
+          path: target/gasho-gpui-web
+          key: ${{ steps.built.outputs.cache-primary-key }}
       - name: Sizes
         run: |
           {
             echo "## アプリに入れるページ"
+            echo
+            echo "Gasho.GPUI：[\`$(cut -c1-10 gasho-gpui.commit)\`](https://github.com/4rtofl/Gasho.GPUI/commit/$(cat gasho-gpui.commit))"
             echo
             echo '```'
             du -ah web/dist | sort -h
@@ -85,15 +100,41 @@ jobs:
           name: web-dist
           path: web/dist
           if-no-files-found: error
+      # With a font for the Japanese of the page's own screen, for when the app stopped: the app draws with its own.
+      - name: Install Chromium
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends fonts-noto-cjk
+          npm install --no-save --prefix "$RUNNER_TEMP/playwright" "playwright-core@$PLAYWRIGHT_VERSION"
+          "$RUNNER_TEMP/playwright/node_modules/.bin/playwright-core" install --with-deps chromium
+        env:
+          PLAYWRIGHT_VERSION: 1.66.1
+      - run: node ci/check-page.mjs
+        timeout-minutes: 10
+        env:
+          PLAYWRIGHT_CORE: ${{ runner.temp }}/playwright/node_modules/playwright-core
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: web-shots
+          path: web/shots
+          if-no-files-found: warn
 
-  # The app for the simulator: the tests of Swift's side of `gashoHost` run inside it (app/Tests, ci/sim-test.sh). Then,
-  # started there, it must tell CI it drew its first frame, draw the plugin's parts and get its settings back from the
-  # Keychain (ci/sim-smoke.sh, ci/check-events.py). The screenshot and the logs are kept as an Artifact.
+  # The app for the simulator: the tests of Swift's side of `gashoHost` and of what the app bundles run inside it
+  # (app/Tests, ci/sim-test.sh). Then, started there, the page must load and start the wasm module (ci/sim-smoke.sh,
+  # ci/check-events.py). The screenshot and the logs are kept as an Artifact.
   ios:
-    name: ios
+    name: ${{ inputs.skip_ios && 'ios (skipped)' || 'ios' }}
     needs: web
-    runs-on: macos-26
-    timeout-minutes: 40
+    # `inputs` is empty but when run by hand: every pull request and every push to main has this job.
+    if: ${{ !inputs.skip_ios }}
+    # Intel, as `testflight`: the arm64 Macs (macos-26) are waited for long, and at times are not given out at all, which
+    # fails the job after 15 minutes. Xcode 27 comes only on the arm64 ones: back to those once uploads need it (the iOS
+    # 27 SDK, April 2027).
+    runs-on: macos-26-intel
+    # More than the limits of its steps below: a job that is cut off itself leaves neither its log nor its Artifact (run
+    # 51864769266, where the tests' step did not end).
+    timeout-minutes: 50
     env:
       XCODEGEN_VERSION: 2.49.1
       XCODEGEN_SHA256: 85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b
@@ -121,11 +162,14 @@ jobs:
             CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- ENABLE_TESTABILITY=YES build-for-testing
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
-      - name: Test Swift's side of gashoHost
+          node-version: 24
+      # 10 to 18 minutes on Intel in the runs that passed it.
+      - name: Test Swift's side and what the app bundles
+        timeout-minutes: 25
         run: ci/sim-test.sh app/build simulator
       - name: Start on the simulator and check
         if: always() && steps.build.outcome == 'success'
+        timeout-minutes: 18
         run: ci/sim-smoke.sh app/build/Build/Products/Release-iphonesimulator/GashoCanary.app simulator
       - uses: actions/upload-artifact@v4
         if: always()
@@ -140,8 +184,14 @@ jobs:
   testflight:
     name: testflight
     needs: [web, ios]
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
-    runs-on: macos-26
+    # A job that needs a skipped one is skipped too, unless its `if` has a status function: hence `!cancelled()`, and the
+    # results by name. `ios` may be missing only when run by hand with skip_ios.
+    if: >-
+      !cancelled() && needs.web.result == 'success' &&
+      (needs.ios.result == 'success' || (inputs.skip_ios && needs.ios.result == 'skipped')) &&
+      (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main'))
+    # Intel, for the reasons at `ios`.
+    runs-on: macos-26-intel
     timeout-minutes: 40
     env:
       XCODEGEN_VERSION: 2.49.1

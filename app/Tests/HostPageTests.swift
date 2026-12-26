@@ -3,10 +3,37 @@
 // SPDX-License-Identifier: MPL-2.0
 
 import UIKit
+import UserNotifications
 import WebKit
 import XCTest
 
 @testable import GashoCanary
+
+/// The iPhone as the notifications see it: its question to the person cannot be answered on the simulator.
+@MainActor
+private final class Phone {
+    var allowed = false
+    /// Thrown in place of an answer.
+    var error: Error?
+    var asked = 0
+    var badge = 0
+    var posted: [UNNotificationRequest] = []
+
+    var system: HostNotifications.System {
+        HostNotifications.System(
+            ask: {
+                self.asked += 1
+                if let error = self.error {
+                    throw error
+                }
+                return self.allowed
+            },
+            add: { self.posted.append($0) },
+            // As iOS does: without permission there is no badge, and no word of it.
+            setBadge: { self.badge = self.allowed ? $0 : self.badge }
+        )
+    }
+}
 
 /// The page's side (web/host.mjs) and Swift's together, in the app's own web view: a small page of gasho://app that
 /// connects, and does what the tests ask.
@@ -37,6 +64,7 @@ final class HostPageTests: XCTestCase {
     private var notifications = HostNotifications()
     private var window: UIWindow?
     private var page: Page?
+    private var host: Host?
     private var root = URL(fileURLWithPath: "/")
     private var outside: [URL] = []
 
@@ -55,15 +83,19 @@ final class HostPageTests: XCTestCase {
     override func tearDown() async throws {
         page?.webView.removeFromSuperview()
         page = nil
+        host?.sockets.closeAll()
+        host = nil
         window = nil
         store.remove()
         try? FileManager.default.removeItem(at: root)
     }
 
     /// A page of its own, as when the app starts.
-    private func openPage() async throws {
+    private func openPage(sockets: HostSockets? = nil) async throws {
         page?.webView.removeFromSuperview()
-        let page = Page(root: root, host: Host(store: store, notifications: notifications))
+        let host = Host(store: store, notifications: notifications, sockets: sockets ?? HostSockets())
+        self.host = host
+        let page = Page(root: root, host: host)
         page.openOutside = { [weak self] in self?.outside.append($0) }
         self.page = page
         try await eventually("a scene") { self.scene != nil }
@@ -188,6 +220,16 @@ final class HostPageTests: XCTestCase {
         XCTAssertEqual(name as? String, UIDevice.current.name)
     }
 
+    /// WebKit ended the page's process, as it does for one that takes too much memory: the page is loaded again.
+    func testThePageIsLoadedAgainOnceItsProcessEnded() async throws {
+        let page = try XCTUnwrap(page)
+        try await js("globalThis.before = true; return true;")
+        page.webViewWebContentProcessDidTerminate(page.webView)
+        try await eventually("a new page", within: 30) {
+            (try? await self.js("return connected === true && globalThis.before === undefined")) as? Bool == true
+        }
+    }
+
     // 9
 
     func testAPressedNotificationComesOnceAlsoFromBeforeThePageListened() async throws {
@@ -216,6 +258,128 @@ final class HostPageTests: XCTestCase {
         try await eventually("the one while loading") {
             try await self.js("return pressed") as? [String] == ["while loading"]
         }
+    }
+
+    // 11 of #14
+
+    func testThePersonAllowsNotificationsAndTheBadgeGivenBeforeShows() async throws {
+        let phone = Phone()
+        notifications.system = phone.system
+        try await js("gashoHost.setBadge(2); gashoHost.setBadge(3); return true;")
+        phone.allowed = true
+        let answer = try await js("return `${await gashoHost.allowNotifications()}`")
+        XCTAssertEqual(answer as? String, "undefined")
+        XCTAssertEqual(phone.asked, 1)
+        XCTAssertEqual(phone.badge, 3)
+        XCTAssertEqual(try logged("host-allow-notifications").last as? [String: Bool], ["allowed": true])
+    }
+
+    /// The app asks at each start with the notifications on.
+    func testAskingAgainLeavesTheBadgeAsItIs() async throws {
+        let phone = Phone()
+        phone.allowed = true
+        phone.badge = 5
+        notifications.system = phone.system
+        try await js("await gashoHost.allowNotifications(); return true;")
+        XCTAssertEqual(phone.asked, 1)
+        XCTAssertEqual(phone.badge, 5, "none was given since the start")
+
+        try await js("gashoHost.setBadge(2); await gashoHost.allowNotifications(); return true;")
+        XCTAssertEqual(phone.badge, 2)
+    }
+
+    /// iOS may also throw for a refusal, with a text that does not say where to allow them.
+    func testARefusalThatIOSThrowsSaysWhereToAllowThem() async throws {
+        let phone = Phone()
+        phone.error = UNError(.notificationsNotAllowed)
+        notifications.system = phone.system
+        let reasons = try await js("""
+            const reason = (promise) => promise.then(() => "allowed", (error) => error.message);
+            return [
+              await reason(gashoHost.allowNotifications()),
+              await reason(gashoHost.notify({ id: "1", title: "", body: "" })),
+            ];
+            """) as? [String]
+        let reason = "通知が許されていません（iPhone の「設定」で許せます）"
+        XCTAssertEqual(reasons, [reason, reason])
+
+        phone.error = UNError(.notificationInvalidNoContent)
+        let other = try await js("""
+            return gashoHost.allowNotifications().then(() => "allowed", (error) => error.message);
+            """) as? String
+        XCTAssertEqual(other?.hasPrefix("通知を出せません："), true, other ?? "nil")
+    }
+
+    func testThePersonRefusesNotifications() async throws {
+        let phone = Phone()
+        notifications.system = phone.system
+        let reasons = try await js("""
+            const reason = (promise) => promise.then(() => "allowed", (error) => error.message);
+            return [
+              await reason(gashoHost.allowNotifications()),
+              await reason(gashoHost.notify({ id: "1", title: "", body: "" })),
+            ];
+            """) as? [String]
+        let reason = "通知が許されていません（iPhone の「設定」で許せます）"
+        XCTAssertEqual(reasons, [reason, reason])
+        XCTAssertTrue(phone.posted.isEmpty)
+        XCTAssertEqual(try logged("host-allow-notifications").last as? [String: Bool], ["allowed": false])
+    }
+
+    // 12 of #14
+
+    private func post(_ name: Notification.Name) {
+        NotificationCenter.default.post(name: name, object: UIApplication.shared)
+    }
+
+    func testATextInTheBackgroundReachesThePageWhichNotifies() async throws {
+        let phone = Phone()
+        phone.allowed = true
+        notifications.system = phone.system
+        try await js("""
+            globalThis.heard = [];
+            await new Promise((resolve) => {
+              globalThis.socket = gashoHost.webSocket({ url, headers: [], connectTimeoutMs: 5000 }, (event) => {
+                heard.push(event.type);
+                if (heard.length === 2) resolve();
+                // Not at once, as the app: a page that is stopped runs no timer.
+                if (heard.length === 3) setTimeout(() => gashoHost.notify({ id: "s1", title: "題", body: event.data }), 1500);
+              });
+            });
+            return true;
+            """, ["url": Server.socket("/ws/echo").absoluteString])
+        let host = try XCTUnwrap(host)
+        XCTAssertEqual(host.holds, 0)
+
+        post(UIApplication.didEnterBackgroundNotification)
+        defer { post(UIApplication.willEnterForegroundNotification) }
+        XCTAssertEqual(host.holds, 1)
+        host.sockets.send(1, "gasho-secret-text")
+        try await eventually("a notification") { !phone.posted.isEmpty }
+        XCTAssertEqual(phone.posted.map(\.identifier), ["s1"])
+        XCTAssertEqual(phone.posted.first?.content.body, "gasho-secret-text")
+        XCTAssertEqual(host.holds, 1, "the page is kept running")
+        let event = try XCTUnwrap(logged("host-notify").last)
+        XCTAssertEqual(Set(event.keys), ["posted", "backgroundMs"])
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(event["backgroundMs"] as? Int), 1500)
+
+        post(UIApplication.willEnterForegroundNotification)
+        try await eventually("let go") { host.holds == 0 }
+        let heard = try await js("return heard")
+        XCTAssertEqual(heard as? [String], ["open", "text", "text"], "the WebSocket goes on")
+
+        try await js("await gashoHost.notify({ id: 's2', title: '', body: '' }); return true;")
+        XCTAssertEqual(try logged("host-notify").last?.keys.sorted(), ["posted"], "in the foreground")
+    }
+
+    func testThePageIsLetGoOnceTheSocketsAreClosed() async throws {
+        try await openPage(sockets: HostSockets(backgroundGrace: 0.3))
+        let host = try XCTUnwrap(host)
+        post(UIApplication.didEnterBackgroundNotification)
+        defer { post(UIApplication.willEnterForegroundNotification) }
+        XCTAssertEqual(host.holds, 1)
+        try await eventually("let go") { host.holds == 0 }
+        XCTAssertNotNil(host.sockets.backgroundMs, "still in the background")
     }
 
     // 10
@@ -306,7 +470,7 @@ final class HostPageTests: XCTestCase {
               clipboardWithoutATap: await facts(),
             }, null, 2);
             """) as? String
-        let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        try Data(XCTUnwrap(json).utf8).write(to: documents.appendingPathComponent("page-facts.json"))
+        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        try Data(XCTUnwrap(json).utf8).write(to: caches.appendingPathComponent("page-facts.json"))
     }
 }

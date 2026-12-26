@@ -8,13 +8,15 @@ SPDX-License-Identifier: MPL-2.0
 
 [Gasho](https://github.com/4rtofl/Gasho.Epic) の iOS のアプリです。
 
-**今は試作を作っています。** [GPUI](https://www.gpui.rs/) を Web 用（wasm32）に組み、Swift の殻の WKWebView の中で描く形が、Gasho のアプリとして使えるか（日本語の入力・描画・メモリー）を、TestFlight の内部のテストで iPhone に入れて確かめます（[4rtofl/Gasho.Epic#1169](https://github.com/4rtofl/Gasho.Epic/issues/1169)）。Gasho の本当の画面は、その結果を見て決めます。
+iPhone の **Gasho Canary** です。画面は、デスクトップの Gasho Canary（[Gasho.GPUI](https://github.com/4rtofl/Gasho.GPUI)）と同じものです。Gasho.GPUI のアプリを Web 用（wasm32）に組み、Swift のアプリの WKWebView の中で動かします。通信・設定の保存・ファイル・通知は、Swift の側が受け持ちます。
+
+TestFlight の内部のテストだけで配っています（iOS 26 以上）。裏に回って約 25 秒より後と、アプリを閉じているあいだの通知と、プラグインのアプリで動く部分は、まだありません（[4rtofl/Gasho.Epic#1660](https://github.com/4rtofl/Gasho.Epic/issues/1660)）。
 
 ## 中身
 
-- `web/`：GPUI の画面（Rust、wasm32-unknown-unknown、gpui 0.3.0 と egpui 0.3.5、1 本のスレッド）と、それを起こすページ（`index.html`・`index.js`）。`host.mjs` は、ページが iPhone の機能を使うための `globalThis.gashoHost`
-- `plugin/`：プラグインの試しの component（WIT と Rust）。jco で JavaScript に直し、同じ WebView で動かす
-- `app/`：Swift の殻（XcodeGen）。WKWebView に、アプリに入れたページを custom scheme `gasho://` で渡し、`gashoHost` の中身（通信・設定・ファイル・通知）を `Sources/Host` に持つ。アプリの名前は Gasho Canary、bundle ID は `org.Artofl.gasho.canary`、iOS 26 以上
-- `ci/`：CI の台本。ページを組む、シミュレーターで起動して確かめる、TestFlight に上げる
+- `gasho-gpui.commit`：組み込む Gasho.GPUI のコミット
+- `web/`：アプリを始めるページ（`index.html`・`index.js`）。`host.mjs` は、アプリが iPhone の機能を使うための `globalThis.gashoHost`（形は [Gasho.GPUI の `docs/web-host.md`](https://github.com/4rtofl/Gasho.GPUI/blob/main/docs/web-host.md)）
+- `app/`：Swift のアプリ（XcodeGen）。WKWebView に、アプリに入れたページを custom scheme `gasho://` で渡し、`gashoHost` の中身（通信・設定・ファイル・通知）を `Sources/Host` に持つ。アプリの名前は Gasho Canary、bundle ID は `org.Artofl.gasho.canary`
+- `ci/`：CI の台本。ページを組む、Chromium とシミュレーターで確かめる、TestFlight に上げる
 
-貢献の決まりと、CI・TestFlight・iPhone で確かめることは [CONTRIBUTING.md](CONTRIBUTING.md) にあります。
+貢献の決まりと、CI・組み込む Gasho.GPUI の進め方・TestFlight・iPhone で確かめることは [CONTRIBUTING.md](CONTRIBUTING.md) にあります。

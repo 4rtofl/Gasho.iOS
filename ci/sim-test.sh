@@ -32,6 +32,24 @@ for _ in $(seq 30); do
   sleep 1
 done
 
+# On Intel, macOS takes minutes to write the first report of a crash in the simulator, and seconds for the next ones.
+# ci/sim-smoke.sh needs the report of the one it is sure to see (check-events.py, simulator_metal_bug): so the app is
+# opened once first, for its GPU process to crash, and the first report is written while the tests run. Whether it
+# crashes does not matter here. The app is then removed, with what it wrote.
+if [ "$(uname -m)" = x86_64 ]; then
+  echo "Opening the app once, for the first crash report"
+  xcrun simctl install "$udid" "$derived/Build/Products/Release-iphonesimulator/GashoCanary.app"
+  xcrun simctl launch "$udid" "$bundle"
+  for _ in $(seq 180); do
+    grep -q "gpuProcessDidExit" "$out/tests-simulator.log" && break
+    sleep 1
+  done
+  xcrun simctl terminate "$udid" "$bundle" 2>/dev/null || true
+  xcrun simctl uninstall "$udid" "$bundle"
+fi
+
+# What it says meanwhile goes to tests.log.
+echo "Running the tests"
 status=0
 xcodebuild test-without-building -xctestrun "$(ls "$derived"/Build/Products/*.xctestrun)" \
   -destination "id=$udid" -parallel-testing-enabled NO -resultBundlePath "$out/tests.xcresult" \
@@ -39,11 +57,13 @@ xcodebuild test-without-building -xctestrun "$(ls "$derived"/Build/Products/*.xc
 # Each test and each failure; everything when no test ran.
 grep -E "^Test Case .*(passed|failed|skipped)|error:|\*\* TEST" "$out/tests.log" || { tail -80 "$out/tests.log"; status=1; }
 
-documents="$(xcrun simctl get_app_container "$udid" "$bundle" data)/Documents"
-cp "$documents/events.jsonl" "$out/tests-events.jsonl" || status=1
-cp "$documents/page-facts.json" "$out/page-facts.json" 2>/dev/null || true
+container="$(xcrun simctl get_app_container "$udid" "$bundle" data)"
+cp "$container/Documents/events.jsonl" "$out/tests-events.jsonl" || status=1
+cp "$container/Library/Caches/page-facts.json" "$out/page-facts.json" 2>/dev/null || true
 kill "$log_pid" 2>/dev/null
 python3 -I "$here/check-events.py" --secrets "$out/tests-events.jsonl" "$out/tests-simulator.log" || status=1
+# After the tests picked and shared files: the Files app shows all that is in Documents.
+python3 -I "$here/check-events.py" --documents "$container/Documents" || status=1
 
 {
   echo "## Swift の試験（app/Tests）"
