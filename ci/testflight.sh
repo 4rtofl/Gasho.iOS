@@ -11,12 +11,16 @@
 #    Development identity, which CI does not have (and making one with the key needs the Admin role).
 # 4. The export signs the app for App Store Connect and uploads it with the same key.
 #
-#   testflight.sh <build number>
+#   testflight.sh <build number> <version>
+#
+# The version is the one of the Gasho.GPUI the app has, and the build number goes up from one upload to the next
+# (ci/release-plan.mjs).
 #
 # Environment: APPLE_TEAM_ID, APPLE_ASC_KEY, APPLE_ASC_KEY_ID, APPLE_ASC_ISSUER_ID, APPLE_DISTRIBUTION_P12 (base64),
 # APPLE_DISTRIBUTION_PASSWORD. Run from the repository's root, after XcodeGen wrote app/GashoCanary.xcodeproj.
 set -euo pipefail
 build_number="$1"
+version="$2"
 bundle=org.Artofl.gasho.canary
 work="${RUNNER_TEMP:-$(mktemp -d)}/testflight"
 mkdir -p "$work"
@@ -55,7 +59,7 @@ auth=(-authenticationKeyPath "$key" -authenticationKeyID "$APPLE_ASC_KEY_ID" -au
 xcodebuild -project app/GashoCanary.xcodeproj -scheme GashoCanary -configuration Release \
   -destination 'generic/platform=iOS' -archivePath "$work/GashoCanary.xcarchive" archive \
   DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="Apple Distribution" \
-  PROVISIONING_PROFILE_SPECIFIER="$profile" CURRENT_PROJECT_VERSION="$build_number" \
+  PROVISIONING_PROFILE_SPECIFIER="$profile" MARKETING_VERSION="$version" CURRENT_PROJECT_VERSION="$build_number" \
   OTHER_CODE_SIGN_FLAGS="--keychain $keychain"
 
 # 4. Signed for App Store Connect and uploaded to TestFlight.
@@ -80,4 +84,4 @@ PLIST
 xcodebuild -exportArchive -archivePath "$work/GashoCanary.xcarchive" -exportOptionsPlist "$work/ExportOptions.plist" \
   -exportPath "$work/export" "${auth[@]}"
 
-echo "Uploaded build $build_number of $bundle to TestFlight."
+echo "Uploaded $version ($build_number) of $bundle to TestFlight."
