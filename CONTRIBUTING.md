@@ -19,7 +19,7 @@ main のルールセットは、PR に次のチェックを求めます。すべ
   - fork からの PR には付きません。fork からの PR は受け付けません（[Gasho.Epic の CONTRIBUTING.md](https://github.com/4rtofl/Gasho.Epic/blob/main/CONTRIBUTING.md)）
   - 判定と付け方は、[Gasho.Epic の README の「sub PR の自動マージ」](https://github.com/4rtofl/Gasho.Epic/blob/main/README.md#承認の要る-epic-の-sub-prepic-approved)にあります
 
-`testflight` の job は、PR では流れないので、必須のチェックではありません。Gasho Triage の App と、bot の workflow が使う secret の `TRIAGE_APP_PRIVATE_KEY` は、Gasho.iOS に入っています（2026-12-21）。
+`testflight` の job は、PR では流れないので、必須のチェックではありません。`release.yml`（下の「[リリースの追いかけ](#リリースの追いかけ)」）も、必須のチェックではありません。Gasho Triage の App と、bot の workflow が使う secret の `TRIAGE_APP_PRIVATE_KEY` は、Gasho.iOS に入っています（2026-12-21）。
 
 必須のチェックや、下の「手元で確かめる」のコマンドを変えたときは、このファイルを同じ PR で直します。[Gasho.Epic の CONTRIBUTING.md](https://github.com/4rtofl/Gasho.Epic/blob/main/CONTRIBUTING.md) の必須のチェックの表も、同じ親の Issue の中で直します（[この決まりを変えるとき](https://github.com/4rtofl/Gasho.Epic/blob/main/CONTRIBUTING.md#この決まりを変えるとき)）。
 
@@ -37,6 +37,7 @@ PR を出す前に、手元で流すのは次の軽い確かめだけです（[G
 pipx run reuse==6.3.0 lint
 python3 -B -I ci/test_check_events.py
 node --test web/host.test.mjs
+node --test ci/release-plan.test.mjs ci/workflows.test.mjs
 ```
 
 Gasho.GPUI のアプリ（wasm32）と Xcode のビルドと試験（`ci/build-web.sh`・`xcodebuild`）は手元で流さず、PR の CI に任せます。落ちたら、次で読んで直します。
@@ -50,29 +51,25 @@ gh run view <run の ID> -R 4rtofl/Gasho.iOS --log-failed
 
 ## CI
 
-`.github/workflows/ci.yml` は、PR と main への push のたびに、次の job を流します（[4rtofl/Gasho.iOS#2](https://github.com/4rtofl/Gasho.iOS/issues/2)・[4rtofl/Gasho.iOS#14](https://github.com/4rtofl/Gasho.iOS/issues/14)）。Draft を外したときにも流れます。
+`.github/workflows/ci.yml` は、PR と main への push のたびに、次の job を流します（[4rtofl/Gasho.iOS#2](https://github.com/4rtofl/Gasho.iOS/issues/2)・[4rtofl/Gasho.iOS#14](https://github.com/4rtofl/Gasho.iOS/issues/14)）。`testflight` だけは、手で流したときと、`release.yml` から呼ばれたときに流れます。
 
 | job | どこで | すること |
 | --- | --- | --- |
-| `fmt` | Linux | `reuse lint`。`ci/test_check_events.py`（`ci/check-events.py` が、シミュレーターの Metal の不具合とほかの落ち方を見分けるか、wasm が動き始めないときとログに秘密が出たとき、`Documents` に記録のほかのものがあるときに落ちるかの試験）。`ci/gpui-on-main.sh`：固定した Gasho.GPUI のコミットが、Gasho.GPUI の main にあるか（下の「[組み込む Gasho.GPUI](#組み込む-gashogpui)」） |
-| `web` | Linux | `node --test web/host.test.mjs`：`gashoHost` のページの側の試験（下の「[gashoHost](#gashohost)」）。固定したコミットの Gasho.GPUI を取り（`ci/fetch-gpui.sh`）、アプリを wasm32 に組み、ページとライセンスの文を合わせて `web/dist` にする（`ci/build-web.sh`）。`web/dist` を Artifact `web-dist` に残す。できたページを Chromium（402×874）で開き、登録の画面・セッションの一覧・止まったときの画面を確かめる（`ci/check-page.mjs`）。画像を Artifact `web-shots` に残す |
+| `fmt` | Linux | `reuse lint`。`ci/test_check_events.py`（`ci/check-events.py` が、シミュレーターの Metal の不具合とほかの落ち方を見分けるか、wasm が動き始めないときとログに秘密が出たとき、`Documents` に記録のほかのものがあるときに落ちるかの試験）。`ci/release-plan.test.mjs`・`ci/workflows.test.mjs`：`release.yml` の決め方と、workflow がいつ TestFlight に上げるかの試験（下の「[リリースの追いかけ](#リリースの追いかけ)」） |
+| `web` | Linux | `node --test web/host.test.mjs`：`gashoHost` のページの側の試験（下の「[gashoHost](#gashohost)」）。いちばん新しい `gpui-v*` のタグの Gasho.GPUI を取り（`ci/fetch-gpui.sh`。下の「[組み込む Gasho.GPUI](#組み込む-gashogpui)」）、アプリを wasm32 に組み、ページとライセンスの文を合わせて `web/dist` にする（`ci/build-web.sh`）。`web/dist` を Artifact `web-dist` に残す。できたページを Chromium（402×874）で開き、登録の画面・セッションの一覧・止まったときの画面を確かめる（`ci/check-page.mjs`）。画像を Artifact `web-shots` に残す |
 | `ios` | macOS（Xcode 26、Intel） | `web-dist` を `app/web` に置き、XcodeGen（`app/project.yml`）で作ったプロジェクトをシミュレーター向けに組む。`ci/sim-test.sh` で、`app/Tests` の試験（`gashoHost` の Swift の側と、アプリに入っているページとライセンスの文）を流す。`ci/sim-smoke.sh` でアプリを起動し、ページが wasm を動かし始め、試験が Keychain に残した設定を読めたことを、`ci/check-events.py` で確かめる。最初の画面を描いたか・止まらなかったかも見るが、シミュレーターの Metal の不具合のときは warning にする（下の「[シミュレーターで描けないとき](#シミュレーターで描けないとき)」）。結果を job の要約に書く。画像（`simulator.png`）・アプリの記録（`events.jsonl`）・ログ・クラッシュの報告（`crash-reports/`）・Swift の試験の結果（`tests.log`・`tests.xcresult`）を Artifact `ios-simulator` に残す |
-| `testflight` | macOS（Xcode 26、Intel） | main への push と `workflow_dispatch` のときだけ。`web` と `ios` が通ってから流れる（手で流すときだけ、`ios` を飛ばせる）。下の「[TestFlight](#testflight)」の secret がすべてあるときだけ、署名して TestFlight に上げる。無ければ、上げなかったことを job の要約に書いて通る |
+| `testflight` | macOS（Xcode 26、Intel） | 手で流したとき（`workflow_dispatch`）と、`release.yml` から呼ばれたときだけ。PR と main への push では流れない。`web` と `ios` が通ってから流れる（手で流すときだけ、`ios` を飛ばせる）。下の「[TestFlight](#testflight)」の secret がすべてあるときだけ、署名して TestFlight に上げる。無ければ、手で流したときは、上げなかったことを job の要約に書いて通り、`release.yml` のときは落ちる |
 
 Swift の側（`app/Sources`）は、したことと結果を、アプリの `Documents/events.jsonl` に 1 行 1 つの JSON で書きます（`EventLog.swift`）。`at` は、アプリの起動からの ms です。起動の速さは、`host-running`（wasm が動き始めた）と `host-ready`（最初の画面を描いた）の `at` で比べます。端末のトークン・Cookie・設定の中身・会話の文は書きません。
 
 ### 組み込む Gasho.GPUI
 
-アプリの画面は、Gasho.GPUI のアプリ（Gasho Canary）を wasm32 に組んだものです。組み込むコミットを `gasho-gpui.commit` に 40 桁のハッシュで固定し、CI がそのコミットを取って、Gasho.GPUI の台本（`scripts/web.ts`）で組みます。crate のバージョンは、Gasho.GPUI の `Cargo.lock` のままで、デスクトップと同じです。submodule にしないのは、Gasho.Epic の submodule の中に、また submodule ができるためです。
+アプリの画面は、Gasho.GPUI のアプリ（Gasho Canary）を wasm32 に組んだものです。組み込むのは、Gasho.GPUI の Gasho Canary のリリース（`gpui-v<x.y.z>` のタグ）です。コミットは固定しません（[4rtofl/Gasho.iOS#26](https://github.com/4rtofl/Gasho.iOS/issues/26)。前は `gasho-gpui.commit` に固定していました）。CI が `ci/fetch-gpui.sh` でタグのコミットを取って、Gasho.GPUI の台本（`scripts/web.ts`）で組みます。crate のバージョンは、Gasho.GPUI の `Cargo.lock` のままで、デスクトップと同じです。submodule にしないのは、Gasho.Epic の submodule の中に、また submodule ができるためです。
 
-- main に入れるコミットは、Gasho.GPUI の main にあるものだけにします。`fmt` の `ci/gpui-on-main.sh` が確かめ、無ければ落とします。Draft の PR と `workflow_dispatch` では、warning だけにします（Gasho.GPUI の作業の途中のものを、先に試すため）
-- 進めるときは、次のようにします。Gasho.GPUI の main を自動では追いかけません
-
-  ```sh
-  git ls-remote https://github.com/4rtofl/Gasho.GPUI refs/heads/main | cut -f1 > gasho-gpui.commit
-  ```
-
-- 組んだもの（`target/gasho-gpui-web`）は、CI のキャッシュに残します。同じコミットと同じ台本なら、組み直しません
+- PR と main への push の CI は、そのときいちばん新しい `gpui-v*` のタグで確かめます。Gasho.GPUI のリリースが出ると、同じコミットの CI でも、組み込むものが替わります。何を組んだかは、`web` の job の要約に出ます
+- 手で流すときは、タグ（`gpui-v1.142.1`）か、コミット（40 桁のハッシュ。Gasho.GPUI の作業の途中のものを試すとき）を指定できます（下の「[main に入る前のものを、iPhone で試すとき](#main-に入る前のものをiphone-で試すとき)」）
+- アプリのバージョン（`CFBundleShortVersionString`）は、組み込んだタグのバージョンです。コミットを指定したときは、いちばん新しいタグのバージョンにします。Gasho.GPUI のソースのバージョンは、リリースのときだけ書き込まれる（タグのコミットのソースは古いまま）ので、`ci/fetch-gpui.sh` が、Gasho.GPUI の `scripts/release.ts apply` で同じバージョンを書き込んでから組みます
+- 組んだもの（`target/gasho-gpui-web`）は、CI のキャッシュに残します。同じコミット・同じバージョン・同じ台本なら、組み直しません
 - 組んだページは、ビルドせずに Artifact で受け取れます。`ci/fetch-gpui.sh` で Gasho.GPUI を取っておくと、手元の Chromium でも `ci/check-page.mjs` を流せます（先頭のコメントを見る）
 
   ```sh
@@ -130,7 +127,7 @@ GPUI の見本の画面と、プラグインの部品（component）を同じ We
 
 ### TestFlight
 
-main に入るたびに（main への push のたびに）、`web` と `ios` が通ると、`testflight` の job が、新しいビルドを TestFlight の内部のテストに上げます。グループ「Canary」は自動配信なので、新しいビルドはテスターに届きます。job が上げるのは、下の表の secret がすべてあるときだけです。Apple の側の準備と secret を置くのは、人が行います。
+TestFlight の内部のテストに上げるのは、`testflight` の job です。Gasho.GPUI のリリースを追いかける `release.yml`（下の「[リリースの追いかけ](#リリースの追いかけ)」）と、ブランチを手で上げるとき（下の「[main に入る前のものを、iPhone で試すとき](#main-に入る前のものをiphone-で試すとき)」）に流れます。Gasho.iOS の main に入っただけでは、上げません。グループ「Canary」は自動配信なので、新しいビルドはテスターに届きます。job が上げるのは、下の表の secret がすべてあるときだけです。Apple の側の準備と secret を置くのは、人が行います。
 
 準備は、次のすべてが済んでいます（2026-12-23）。最初のアップロードは、[ビルド 194](https://github.com/4rtofl/Gasho.Epic/issues/1457#issuecomment-7982861227) です。bundle ID は、どこでも大文字の A を含めて `org.Artofl.gasho.canary` と書きます（`ci/asc-profile.py` は、大文字と小文字を区別して探します）。
 
@@ -150,19 +147,52 @@ main に入るたびに（main への push のたびに）、`web` と `ios` が
 | `APPLE_DISTRIBUTION_P12` | Apple Distribution の p12 を base64 にしたもの |
 | `APPLE_DISTRIBUTION_PASSWORD` | その p12 のパスワード |
 
-上げ方（`ci/testflight.sh`）：p12 を、その run だけの keychain に入れます。`ci/asc-profile.py` が、API キーで App Store の provisioning profile を作り直します（profile の secret は置きません）。archive は、Apple Distribution とその profile で手動で署名します（自動の署名は Apple Development の identity を探し、CI にはそれが無いため）。最後に、同じ API キーで書き出して上げます。ビルドの番号は、run の番号と試行の回数から決めます。
+上げ方（`ci/testflight.sh`）：p12 を、その run だけの keychain に入れます。`ci/asc-profile.py` が、API キーで App Store の provisioning profile を作り直します（profile の secret は置きません）。archive は、Apple Distribution とその profile で手動で署名します（自動の署名は Apple Development の identity を探し、CI にはそれが無いため）。最後に、同じ API キーで書き出して上げます。
+
+バージョンとビルド番号（[4rtofl/Gasho.iOS#26](https://github.com/4rtofl/Gasho.iOS/issues/26)）：
+
+- バージョン（`CFBundleShortVersionString`）は、組み込んだ Gasho.GPUI のバージョンです（`gpui-v1.142.1` なら 1.142.1）。`app/project.yml` の 0.1.0 は、シミュレーター向けだけのものです
+- ビルド番号（`CFBundleVersion`）は、上げるときの時刻（UTC）の分までを並べた 12 桁です（2026-12-29 15:30 なら `202612291530`）。`release.yml` でも手で流したときでも、あとに上げたものほど大きくなります。時計が前に上げたときより前を指していても、`release.yml` は、前のビルド番号より 1 大きい番号にします（`ci/release-plan.mjs` の `buildNumber`）
+- 2026-12-28 までのビルドは、バージョン 0.1.0 で、ビルド番号は run の番号と試行の回数から決めていました（最後は 671）
+
+#### リリースの追いかけ
+
+Gasho.GPUI の Gasho Canary のリリース（`gpui-v*` のタグ）が出ると、人が何もしなくても、同じ中身のアプリが TestFlight に上がります（[4rtofl/Gasho.Epic#1950](https://github.com/4rtofl/Gasho.Epic/issues/1950)）。固定先を上げる PR は出しません。
+
+`.github/workflows/release.yml` が行います。Gasho.Epic のリリースの Worker（`infra/release-trigger`）が、ほかのリポジトリの `release.yml` と同じく 15 分ごとに `workflow_dispatch` で起動します。同時に走るのは 1 つだけです。
+
+1. `plan`：上げるかどうかと、何から組むかを決める。GitHub に聞くのは `ci/release-inputs.sh` で、決めるのは、計算だけの `ci/release-plan.mjs`（試験は `ci/release-plan.test.mjs`）
+   - Gasho.GPUI の側：公開されているいちばん新しい `gpui-v*` のリリース。途中のバージョンは飛ばす
+   - Gasho.iOS の側：Gasho.Epic の main の submodule が指すコミット（gitlink）。ほかのリポジトリのリリースと同じです（[4rtofl/Gasho.Epic#232](https://github.com/4rtofl/Gasho.Epic/issues/232)）。Gasho.iOS の main に入った PR は、gitlink を進める Gasho.Epic の PR が入ってから、TestFlight に出ます
+   - 前に上げたときの印：Gasho.iOS のタグ `ios-v<バージョン>-<ビルド番号>`（`ios-v1.142.1-202612291530` など）。ビルド番号のいちばん大きいものが、前に上げたもの
+   - Gasho.GPUI のバージョンが前より新しいか、同じバージョンで gitlink が前に上げたコミットより先に進んでいれば、上げる。どちらも同じなら、何もせずに成功で終わる。gitlink が `release.yml` の入る前のコミットのあいだも、何もしない
+2. 上げると決めたら、`ci.yml` の `web`・`ios`・`testflight` を、そのタグとコミットで流す。PR と同じ確かめが落ちたら、上げずに、実行は失敗で終わる。iPhone には前のビルドが残る
+3. `tag`：上げたあと、組んだ Gasho.iOS のコミットにタグ `ios-v<バージョン>-<ビルド番号>` を打つ（タグだけを push する）。タグの名前から Gasho.GPUI のタグ（`gpui-v<バージョン>`）が、タグの指すコミットから Gasho.iOS のコミットが分かる。タグの文にも、両方を書く
+
+落ちた実行（次の 2 つは、親のセッションの判断で入れたものです。[4rtofl/Gasho.Epic#1954](https://github.com/4rtofl/Gasho.Epic/issues/1954)）：
+
+- `plan` のあとの job の名前は、`release gpui-v1.142.1 @ abc1234`（Gasho.GPUI のタグと、Gasho.iOS のコミットの頭 7 桁）で始まります（`ci.yml` の job は `release gpui-v1.142.1 @ abc1234 / web` など）。Gasho.Epic の見張りが、落ちた実行の組を、この名前で見分けます。実行の題（`run-name`）には入れられません（組が決まるのは `plan` のあとのため）
+- 同じ組（同じタグと同じコミット）が 3 回落ちたら、4 回目からは、何も組まずに成功で終わります。Mac のランナーを 15 分ごとに取り続けないためです。新しいリリースが出るか、gitlink が進むと、また組みます。直してすぐ試すときは、手で流します
+
+  ```sh
+  gh workflow run release.yml -R 4rtofl/Gasho.iOS -f retry=true
+  ```
+
+`release.yml` を手で流すと（`retry` を付けなくても）、Worker の起動と同じことをします。`release.yml` や決め方の台本を変える PR では、`plan` だけが試しに流れます（何も組まず、何も上げません）。`workflow_dispatch` の workflow は、main に入るまで起動できないためです。
 
 #### main に入る前のものを、iPhone で試すとき
 
-ブランチを指して手で流すと、そのブランチのビルドが上がります。`skip_ios=true` を付けると、`ios` の job（Swift の試験と、シミュレーターでの起動）を飛ばし、`web` が通ったら上げます。付けなければ、main と同じく、`ios` も通ってから上げます。
+`ci.yml` を、ブランチを指して手で流すと、そのブランチのビルドが上がります。組み込む Gasho.GPUI は、`gpui` で指定できます。タグ（`gpui-v1.142.1`）か、コミット（40 桁のハッシュ）です。指定しなければ、いちばん新しい `gpui-v*` のタグです。`skip_ios=true` を付けると、`ios` の job（Swift の試験と、シミュレーターでの起動）を飛ばし、`web` が通ったら上げます。付けなければ、`ios` も通ってから上げます。
 
 ```sh
-gh workflow run ci.yml -R 4rtofl/Gasho.iOS --ref <ブランチ> -f skip_ios=true
+gh workflow run ci.yml -R 4rtofl/Gasho.iOS --ref <ブランチ> -f gpui=<タグかコミット> -f skip_ios=true
 ```
+
+手で上げたビルドには、タグを打ちません。バージョンは、組み込んだタグのもの（コミットを指定したときは、いちばん新しいタグのもの）なので、TestFlight では、`release.yml` が上げた同じバージョンのビルドより新しいビルドになります。次に `release.yml` が上げるまで、iPhone にはこのビルドが残ります。
 
 飛ばすのは、直してすぐ iPhone で見たいときだけにします。飛ばした分は、PR の `ios` の job で確かめます。
 
-必須のチェックは、どの run のものかに関わらず、コミットに付いた job の名前で決まり、飛ばした job も通った扱いになります。手で流した run の結果で PR がマージできるようにならないよう、PR より確かめることの少ない job は、別の名前にしています（手で流したときの `fmt` は `fmt (by hand)`。飛ばした `ios` は、GitHub が名前の式を計算しないので、`ci.yml` の `inputs.skip_ios && …` の式がそのまま名前になる）。
+必須のチェックは、どの run のものかに関わらず、コミットに付いた job の名前で決まり、飛ばした job も通った扱いになります。手で流した run の結果で PR がマージできるようにならないよう、PR と違うものを確かめる job は、別の名前にしています（`gpui` を指定したときの `web` と `ios` は `web (by hand)`・`ios (by hand)`。飛ばした `ios` は、GitHub が名前の式を計算しないので、`ci.yml` の式がそのまま名前になる）。`release.yml` から呼ばれた job は、名前の頭に `release gpui-v… @ … / ` が付きます。
 
 #### 使う Mac
 
@@ -196,7 +226,7 @@ unset P12_PASS
 gh secret set APPLE_ASC_KEY -R 4rtofl/Gasho.iOS < AuthKey_XXXXXXXXXX.p8
 ```
 
-secret を置き直したら、main で 1 回流して、上がることを確かめます。
+secret を置き直したら、main で 1 回流して、上がることを確かめます（TestFlight に、main のビルドが上がります）。
 
 ```sh
 gh workflow run ci.yml -R 4rtofl/Gasho.iOS --ref main
