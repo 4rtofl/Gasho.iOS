@@ -120,7 +120,7 @@ test("a push to main does not upload to TestFlight", () => {
 test("no commit of Gasho.GPUI is pinned: the page is built from what fetch-gpui.sh is told, or the newest tag", () => {
   assert.equal(fs.existsSync(path.join(root, "gasho-gpui.commit")), false);
   assert.equal(fs.existsSync(path.join(root, "ci/gpui-on-main.sh")), false);
-  for (const file of [".github/workflows/ci.yml", "ci/fetch-gpui.sh", "ci/build-web.sh", "REUSE.toml", "README.md"]) {
+  for (const file of [".github/workflows/ci.yml", "ci/fetch-gpui.sh", "ci/build-web.sh", "REUSE.toml", "README.md", "docs/development.md"]) {
     assert.doesNotMatch(read(file), /gasho-gpui\.commit|gpui-on-main/, file);
   }
   assert.match(job(ci, "web"), /ci\/fetch-gpui\.sh "\$GPUI"/);
