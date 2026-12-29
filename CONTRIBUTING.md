@@ -127,7 +127,7 @@ GPUI の見本の画面と、プラグインの部品（component）を同じ We
 
 ### TestFlight
 
-TestFlight の内部のテストに上げるのは、`testflight` の job です。Gasho.GPUI のリリースを追いかける `release.yml`（下の「[リリースの追いかけ](#リリースの追いかけ)」）と、ブランチを手で上げるとき（下の「[main に入る前のものを、iPhone で試すとき](#main-に入る前のものをiphone-で試すとき)」）に流れます。Gasho.iOS の main に入っただけでは、上げません。グループ「Canary」は自動配信なので、新しいビルドはテスターに届きます。job が上げるのは、下の表の secret がすべてあるときだけです。Apple の側の準備と secret を置くのは、人が行います。
+TestFlight の内部のテストに上げるのは、`testflight` の job です。Gasho.GPUI のリリースを追いかける `release.yml`（下の「[リリースの追いかけ](#リリースの追いかけ)」）と、ブランチを手で上げるとき（下の「[main に入る前のものを、iPhone で試すとき](#main-に入る前のものをiphone-で試すとき)」）に流れます。Gasho.iOS の main に入っただけでは、上げません（[4rtofl/Gasho.iOS#30](https://github.com/4rtofl/Gasho.iOS/issues/30)）。グループ「Canary」は自動配信なので、新しいビルドはテスターに届きます。job が上げるのは、下の表の secret がすべてあるときだけです。Apple の側の準備と secret を置くのは、人が行います。
 
 準備は、次のすべてが済んでいます（2026-12-23）。最初のアップロードは、[ビルド 194](https://github.com/4rtofl/Gasho.Epic/issues/1457#issuecomment-7982861227) です。bundle ID は、どこでも大文字の A を含めて `org.Artofl.gasho.canary` と書きます（`ci/asc-profile.py` は、大文字と小文字を区別して探します）。
 

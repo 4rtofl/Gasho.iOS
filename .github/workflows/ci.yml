@@ -7,8 +7,8 @@
 # tested and started there (ios). The Gasho.GPUI is its newest release of Gasho Canary (the tag gpui-v<x.y.z>): no
 # commit is pinned (ci/fetch-gpui.sh; 4rtofl/Gasho.iOS#26).
 # When run by hand, it also signs the app and uploads it to TestFlight, if the Apple secrets are there (testflight;
-# 4rtofl/Gasho.iOS#2). A push to main uploads nothing: release.yml does, when Gasho.GPUI has a new release, through
-# these same jobs (workflow_call).
+# 4rtofl/Gasho.iOS#2). A push to main uploads nothing (4rtofl/Gasho.iOS#30): release.yml does, when Gasho.GPUI has a new
+# release, through these same jobs (workflow_call).
 name: CI
 
 on:
@@ -241,7 +241,7 @@ jobs:
     name: testflight
     needs: [web, ios]
     # A job that needs a skipped one is skipped too, unless its `if` has a status function: hence `!cancelled()`, and the
-    # results by name. `ios` may be missing only when run by hand with skip_ios.
+    # results by name. `ios` may be missing only with skip_ios.
     if: >-
       !cancelled() && needs.web.result == 'success' &&
       (needs.ios.result == 'success' || (inputs.skip_ios && needs.ios.result == 'skipped')) &&
