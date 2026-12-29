@@ -5,8 +5,8 @@
 # Checks every pull request and every push to main: the license notices and the Rust format (fmt), the prototype's
 # page built for wasm32 and its screen tested on Linux (web), and the app built for the iOS simulator, started there
 # and photographed (ios).
-# On main and when run by hand, it also signs the app and uploads it to TestFlight, if the Apple secrets are there
-# (testflight; 4rtofl/Gasho.iOS#2).
+# When run by hand, it also signs the app and uploads it to TestFlight, if the Apple secrets are there (testflight;
+# 4rtofl/Gasho.iOS#2). What goes into main is not uploaded (4rtofl/Gasho.iOS#30).
 name: CI
 
 on:
@@ -14,7 +14,7 @@ on:
   pull_request:
   push:
     branches: [main]
-  # Run by hand on main to upload to TestFlight, for one, once the secrets are in.
+  # Run by hand to upload a branch to TestFlight.
   workflow_dispatch:
 
 permissions:
@@ -139,13 +139,13 @@ jobs:
           path: simulator
           if-no-files-found: warn
 
-  # On main and when run by hand: signed with Apple Distribution and uploaded to TestFlight for internal testing,
-  # only when all the Apple secrets are set; without them, it says so in the job's summary and passes
-  # (CONTRIBUTING.md, "TestFlight").
+  # Only when run by hand: signed with Apple Distribution and uploaded to TestFlight for internal testing. Never for a
+  # pull request, nor for what goes into main. Only when all the Apple secrets are set; without them, it says so in the
+  # job's summary and passes (CONTRIBUTING.md, "TestFlight").
   testflight:
     name: testflight
     needs: [web, ios]
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-26
     timeout-minutes: 40
     env:

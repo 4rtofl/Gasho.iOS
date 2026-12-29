@@ -37,6 +37,7 @@ PR を出す前に、手元で流すのは次の軽い確かめだけです（[G
 pipx run reuse==6.3.0 lint
 cargo fmt --all --check
 python3 -B -I ci/test_check_events.py
+node --test ci/workflows.test.mjs
 ```
 
 Rust（wasm32）と Xcode のビルドと試験（`cargo build`・`cargo clippy`・`cargo test`・`xcodebuild`）は手元で流さず、PR の CI に任せます。落ちたら、次で読んで直します。
@@ -50,14 +51,14 @@ gh run view <run の ID> -R 4rtofl/Gasho.iOS --log-failed
 
 ## CI
 
-`.github/workflows/ci.yml` は、PR と main への push のたびに、次の job を流します（[4rtofl/Gasho.iOS#2](https://github.com/4rtofl/Gasho.iOS/issues/2)）。
+`.github/workflows/ci.yml` は、PR と main への push のたびに、次の job を流します（[4rtofl/Gasho.iOS#2](https://github.com/4rtofl/Gasho.iOS/issues/2)）。`testflight` だけは、手で流したときに流れます。
 
 | job | どこで | すること |
 | --- | --- | --- |
-| `fmt` | Linux | `reuse lint` と `cargo fmt --all --check`。`ci/test_check_events.py`（`ci/check-events.py` が、シミュレーターの Metal の不具合とほかの落ち方を見分けるか、設定が残らないときとログに秘密が出たときに落ちるかの試験） |
+| `fmt` | Linux | `reuse lint` と `cargo fmt --all --check`。`ci/test_check_events.py`（`ci/check-events.py` が、シミュレーターの Metal の不具合とほかの落ち方を見分けるか、設定が残らないときとログに秘密が出たときに落ちるかの試験）。`ci/workflows.test.mjs`：workflow がいつ TestFlight に上げるかの試験 |
 | `web` | Linux | `node --test web/host.test.mjs`：`gashoHost` のページの側の試験（下の「[gashoHost](#gashohost)」）。`ci/build-web.sh`：egpui の時計を直した写しを作る（下の「[egpui の時計](#egpui-の時計)」）。プラグインの component（`plugin/`）を wasm32-unknown-unknown に組み、`jco new` で component にし、`jco transpile` で JavaScript に直す。フォントを取る（下の「[フォント](#フォント)」）。GPUI の画面（`web/`）を Trunk で組む。できたページ（`web/dist`）を Artifact `web-dist` に残す。画面の試験（`web/src/lib.rs`・`web/src/scroll_stats.rs`）を `cargo test --locked -p gasho-ios-web --lib` で流す。GPUI の試験用のウィンドウで、次を確かめる：指を横に動かしても画面が動かず、縦に動かすと縦に動く（指を離したあとの慣性まで）。キーボードの分だけ見えている範囲を縮めると、フォーカスのある入力欄がその中に入り、戻すと画面も元の広さに戻る。長い値が右端を越えずに折り返す。ウィンドウの設定が描画を間引かない。スクロールの fps と描画の時間の計算が合っている |
 | `ios` | macOS（Xcode 26） | `web-dist` を `app/web` に置き、XcodeGen（`app/project.yml`）で作ったプロジェクトをシミュレーター向けに組む。`ci/sim-test.sh` で、`gashoHost` の Swift の側の試験（`app/Tests`）を流す（下の「[gashoHost](#gashohost)」）。`ci/sim-smoke.sh` でアプリを 2 回起動し（1 回目に保存した設定が、2 回目に残っているかを見る）、ページが wasm を動かし始めた知らせ（`main`）と、GPUI を起こす前に出す知らせ（プラグインの部品を画面のモデルの木に組んだ数と、設定の Keychain の往復）を待って、`ci/check-events.py` で確かめる。続けて、「GPUI が窓を開いて最初の描画を求めた」知らせ（`gpui-frame`）を待ってから画面を撮る。続けて、ページが合成の事件で自分を触り（`-GashoExercise`。hover・Tab での focus の輪・スクロール）、そのあいだに壊れない（wasm の panic などが出ない）ことを確かめ、もう 1 枚撮る。描けたか（画面の大きさで描いた最初の絵・撮った画面が白くない・WebKit の GPU の process が落ちない）も確かめる。結果を job の要約に書く。画像（`simulator.png`・`simulator-exercised.png`）・殻の知らせ（`events.jsonl`）・ログ・クラッシュの報告（`crash-reports/`）・Swift の試験の結果（`tests.log`・`tests.xcresult`）を Artifact `ios-simulator` に残す |
-| `testflight` | macOS（Xcode 26） | main への push と `workflow_dispatch` のときだけ。下の「[TestFlight](#testflight)」の secret がすべてあるときだけ、署名して TestFlight に上げる。無ければ、上げなかったことを job の要約に書いて通る |
+| `testflight` | macOS（Xcode 26） | 手で流したとき（`workflow_dispatch`）だけ。PR と main への push では流れない。下の「[TestFlight](#testflight)」の secret がすべてあるときだけ、署名して TestFlight に上げる。無ければ、上げなかったことを job の要約に書いて通る |
 
 殻（`app/Sources`）は、見本のページから、CI のための 2 種の知らせ（`firstFrame`・`report`。`Adapter.swift`）を受けます。iPhone の機能は、下の `gashoHost` だけを通して使います。受けた知らせと結果は、アプリの `Documents/events.jsonl` に 1 行 1 つの JSON で書きます。CI はシミュレーターでこのファイルを読みます。`report` には、見せる値のほか、白い画面や遅い起動のわけを探す手がかり（`diagnostics`・`timeline`：起動の段ごとの時刻、canvas の大きさ、描いた直後に読み返した画素、WebGPU を使わなかったわけ、console の警告と誤り）も入ります。
 
@@ -115,7 +116,13 @@ egpui が GPUI の時計にそろえた版を出したら、次の手順で外�
 
 ### TestFlight
 
-main に入るたびに（main への push のたびに）、`testflight` の job が、試作の新しいビルドを TestFlight の内部のテストに上げます。グループ「Canary」は自動配信なので、新しいビルドはテスターに届きます。job が上げるのは、下の表の secret がすべてあるときだけです。Apple の側の準備と secret を置くのは、人が行います。
+TestFlight の内部のテストに上げるのは、`testflight` の job です。`ci.yml` を手で流したとき（`workflow_dispatch`）にだけ流れ、指したブランチの試作のビルドを上げます。Gasho.iOS の main に入っただけでは、上げません（[4rtofl/Gasho.iOS#30](https://github.com/4rtofl/Gasho.iOS/issues/30)）。
+
+```sh
+gh workflow run ci.yml -R 4rtofl/Gasho.iOS --ref <ブランチ>
+```
+
+グループ「Canary」は自動配信なので、新しいビルドはテスターに届きます。job が上げるのは、下の表の secret がすべてあるときだけです。Apple の側の準備と secret を置くのは、人が行います。
 
 準備は、次のすべてが済んでいます（2026-12-23）。最初のアップロードは、[ビルド 194](https://github.com/4rtofl/Gasho.Epic/issues/1457#issuecomment-7982861227) です。bundle ID は、どこでも大文字の A を含めて `org.Artofl.gasho.canary` と書きます（`ci/asc-profile.py` は、大文字と小文字を区別して探します）。
 
