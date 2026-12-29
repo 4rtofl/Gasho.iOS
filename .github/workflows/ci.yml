@@ -5,8 +5,8 @@
 # Checks every pull request and every push to main: the license notices and the pinned Gasho.GPUI (fmt), the page with
 # Gasho.GPUI's app built for wasm32 and opened in Chromium on Linux (web), and the app built for the iOS simulator,
 # tested and started there (ios).
-# On main and when run by hand, it also signs the app and uploads it to TestFlight, if the Apple secrets are there
-# (testflight; 4rtofl/Gasho.iOS#2).
+# When run by hand, it also signs the app and uploads it to TestFlight, if the Apple secrets are there (testflight;
+# 4rtofl/Gasho.iOS#2). What goes into main is not uploaded (4rtofl/Gasho.iOS#30).
 name: CI
 
 on:
@@ -16,7 +16,7 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
-  # Run by hand to upload a branch's build to TestFlight, or main's again.
+  # Run by hand to upload a branch to TestFlight.
   workflow_dispatch:
     inputs:
       skip_ios:
@@ -42,6 +42,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
       # Every file says its copyright and license (REUSE: https://reuse.software/; REUSE.toml for the files that cannot
       # hold a comment).
       - run: pipx run reuse==6.3.0 lint
@@ -51,6 +54,8 @@ jobs:
       - run: ci/gpui-on-main.sh ${{ (github.event_name == 'workflow_dispatch' || github.event.pull_request.draft) && '--draft' || '' }}
         env:
           GH_TOKEN: ${{ github.token }}
+      # What the workflows say of when TestFlight is uploaded to.
+      - run: node --test ci/workflows.test.mjs
 
   # The page the app bundles: Gasho.GPUI's app at the commit in gasho-gpui.commit, built with its own script, and the
   # page around it (ci/build-web.sh). Then the page in Chromium at the size of an iPhone, with stand-ins for the Swift
@@ -178,18 +183,17 @@ jobs:
           path: simulator
           if-no-files-found: warn
 
-  # On main and when run by hand: signed with Apple Distribution and uploaded to TestFlight for internal testing,
-  # only when all the Apple secrets are set; without them, it says so in the job's summary and passes
-  # (CONTRIBUTING.md, "TestFlight").
+  # Only when run by hand: signed with Apple Distribution and uploaded to TestFlight for internal testing. Never for a
+  # pull request, nor for what goes into main. Only when all the Apple secrets are set; without them, it says so in the
+  # job's summary and passes (CONTRIBUTING.md, "TestFlight").
   testflight:
     name: testflight
     needs: [web, ios]
     # A job that needs a skipped one is skipped too, unless its `if` has a status function: hence `!cancelled()`, and the
-    # results by name. `ios` may be missing only when run by hand with skip_ios.
+    # results by name. `ios` may be missing only with skip_ios.
     if: >-
-      !cancelled() && needs.web.result == 'success' &&
-      (needs.ios.result == 'success' || (inputs.skip_ios && needs.ios.result == 'skipped')) &&
-      (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main'))
+      !cancelled() && github.event_name == 'workflow_dispatch' && needs.web.result == 'success' &&
+      (needs.ios.result == 'success' || (inputs.skip_ios && needs.ios.result == 'skipped'))
     # Intel, for the reasons at `ios`.
     runs-on: macos-26-intel
     timeout-minutes: 40
