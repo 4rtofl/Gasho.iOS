@@ -2,43 +2,80 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-# Checks every pull request and every push to main: the license notices and the pinned Gasho.GPUI (fmt), the page with
+# Checks every pull request and every push to main: the license notices and the scripts' own tests (fmt), the page with
 # Gasho.GPUI's app built for wasm32 and opened in Chromium on Linux (web), and the app built for the iOS simulator,
-# tested and started there (ios).
+# tested and started there (ios). The Gasho.GPUI is its newest release of Gasho Canary (the tag gpui-v<x.y.z>): no
+# commit is pinned (ci/fetch-gpui.sh; 4rtofl/Gasho.iOS#26).
 # When run by hand, it also signs the app and uploads it to TestFlight, if the Apple secrets are there (testflight;
-# 4rtofl/Gasho.iOS#2). What goes into main is not uploaded (4rtofl/Gasho.iOS#30).
+# 4rtofl/Gasho.iOS#2). A push to main uploads nothing (4rtofl/Gasho.iOS#30): release.yml does, when Gasho.GPUI has a new
+# release, through these same jobs (workflow_call).
 name: CI
 
 on:
   # Not limited to a base branch, so that a pull request stacked on another one is checked too.
   pull_request:
-    # ready_for_review: a draft may have a Gasho.GPUI that is not on its main yet, any other may not (fmt).
-    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
-  # Run by hand to upload a branch to TestFlight.
+  # Run by hand to upload a branch's build to TestFlight.
   workflow_dispatch:
     inputs:
+      gpui:
+        description: 組み込む Gasho.GPUI のタグ（gpui-v1.142.1 など）かコミット（40 桁）。空なら、いちばん新しい gpui-v* のタグ
+        type: string
+        default: ""
       skip_ios:
         description: シミュレーターの確かめ（ios）を飛ばして、web が通ったら TestFlight に上げる
         type: boolean
         default: false
+  # release.yml: the same checks and the same upload, of the commit and the release of Gasho.GPUI its plan chose. In a
+  # workflow that is called, `github` is the caller's: `github.event_name` is release.yml's workflow_dispatch.
+  workflow_call:
+    inputs:
+      ref:
+        description: The commit of this repository to build.
+        type: string
+        required: true
+      gpui:
+        description: The tag of Gasho.GPUI to build the page from.
+        type: string
+        required: true
+      min_build:
+        description: The smallest build number the upload may have.
+        type: string
+        default: "0"
+      release:
+        description: A release, which fails without the Apple secrets.
+        type: boolean
+        default: false
+    outputs:
+      uploaded:
+        description: true when the app was uploaded to TestFlight.
+        value: ${{ jobs.testflight.outputs.uploaded }}
+      build:
+        description: The build number of the upload.
+        value: ${{ jobs.testflight.outputs.build }}
+      gpui_commit:
+        description: The commit of Gasho.GPUI the page was built from.
+        value: ${{ jobs.web.outputs.commit }}
 
 permissions:
   contents: read
 
-# A newer push to a pull request makes its older run useless. On main, each commit gets a group of its own, so that a
-# push does not replace another's run still waiting to start.
+# A newer push to a pull request makes its older run useless. Any other run gets a group of its own, so that a push to
+# main, a run by hand or a release does not replace another's run still waiting to start.
 concurrency:
-  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # fmt, web and ios are required checks, by name, of the commit whichever run made them. So a job that checks less than a
-# pull request's has another name: a skipped `ios` would count as passed, and so would the `fmt` of a run by hand, which
-# only warns of a Gasho.GPUI that is not on its main.
+# pull request's, or another thing, has another name: a skipped `ios` would count as passed, and so would the `web` and
+# `ios` of a run by hand with a Gasho.GPUI of its own choice, which may pass where the newest release does not. (The jobs
+# of a release have release.yml's job's name before theirs.)
 jobs:
   fmt:
-    name: ${{ github.event_name == 'workflow_dispatch' && 'fmt (by hand)' || 'fmt' }}
+    name: fmt
+    # A release builds a commit that was checked when it went into main.
+    if: ${{ !inputs.release }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -50,34 +87,40 @@ jobs:
       - run: pipx run reuse==6.3.0 lint
       # How ci/check-events.py tells the simulator's Metal bug from other crashes.
       - run: python3 -B -I ci/test_check_events.py
-      # What goes into main has a Gasho.GPUI of its main (gasho-gpui.commit).
-      - run: ci/gpui-on-main.sh ${{ (github.event_name == 'workflow_dispatch' || github.event.pull_request.draft) && '--draft' || '' }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-      # What the workflows say of when TestFlight is uploaded to.
-      - run: node --test ci/workflows.test.mjs
+      # What release.yml decides (ci/release-plan.mjs), and what the workflows say of when TestFlight is uploaded to.
+      - run: node --test ci/release-plan.test.mjs ci/workflows.test.mjs
 
-  # The page the app bundles: Gasho.GPUI's app at the commit in gasho-gpui.commit, built with its own script, and the
-  # page around it (ci/build-web.sh). Then the page in Chromium at the size of an iPhone, with stand-ins for the Swift
-  # side and for gasho-hub (ci/check-page.mjs); the pictures are in the Artifact web-shots.
+  # The page the app bundles: Gasho.GPUI's app, of its newest release or of what a run by hand or a release names
+  # (ci/fetch-gpui.sh), built with its own script, and the page around it (ci/build-web.sh). Then the page in Chromium at
+  # the size of an iPhone, with stand-ins for the Swift side and for gasho-hub (ci/check-page.mjs); the pictures are in
+  # the Artifact web-shots.
   web:
-    name: web
+    name: ${{ inputs.gpui && !inputs.release && 'web (by hand)' || 'web' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    outputs:
+      version: ${{ steps.gpui.outputs.version }}
+      commit: ${{ steps.gpui.outputs.commit }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
       - uses: actions/setup-node@v4
         with:
           node-version: 24
       # The page's side of `globalThis.gashoHost`, with a stand-in for WebKit's message handler.
       - run: node --test web/host.test.mjs
-      - run: ci/fetch-gpui.sh
-      # What Gasho.GPUI's script built, kept for the same commit and the same scripts of ours.
+      # The tag or commit, the app's version and the commit's hash are its outputs.
+      - id: gpui
+        run: ci/fetch-gpui.sh "$GPUI"
+        env:
+          GPUI: ${{ inputs.gpui }}
+      # What Gasho.GPUI's script built, kept for the same commit, the same version and the same scripts of ours.
       - uses: actions/cache/restore@v4
         id: built
         with:
           path: target/gasho-gpui-web
-          key: gasho-gpui-web-${{ hashFiles('gasho-gpui.commit', 'ci/build-web.sh', 'ci/licenses.mjs') }}
+          key: gasho-gpui-web-${{ steps.gpui.outputs.commit }}-${{ steps.gpui.outputs.version }}-${{ hashFiles('ci/build-web.sh', 'ci/licenses.mjs') }}
       - uses: Swatinem/rust-cache@v2
         if: steps.built.outputs.cache-hit != 'true'
         with:
@@ -94,12 +137,16 @@ jobs:
           {
             echo "## アプリに入れるページ"
             echo
-            echo "Gasho.GPUI：[\`$(cut -c1-10 gasho-gpui.commit)\`](https://github.com/4rtofl/Gasho.GPUI/commit/$(cat gasho-gpui.commit))"
+            echo "Gasho.GPUI：\`$REF\`（[\`${COMMIT:0:10}\`](https://github.com/4rtofl/Gasho.GPUI/commit/$COMMIT)）。アプリのバージョン：$VERSION"
             echo
             echo '```'
             du -ah web/dist | sort -h
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+        env:
+          REF: ${{ steps.gpui.outputs.ref }}
+          COMMIT: ${{ steps.gpui.outputs.commit }}
+          VERSION: ${{ steps.gpui.outputs.version }}
       - uses: actions/upload-artifact@v4
         with:
           name: web-dist
@@ -129,9 +176,9 @@ jobs:
   # (app/Tests, ci/sim-test.sh). Then, started there, the page must load and start the wasm module (ci/sim-smoke.sh,
   # ci/check-events.py). The screenshot and the logs are kept as an Artifact.
   ios:
-    name: ${{ inputs.skip_ios && 'ios (skipped)' || 'ios' }}
+    name: ${{ inputs.skip_ios && 'ios (skipped)' || (inputs.gpui && !inputs.release && 'ios (by hand)') || 'ios' }}
     needs: web
-    # `inputs` is empty but when run by hand: every pull request and every push to main has this job.
+    # `inputs` is empty but when run by hand or by a release: every pull request and every push to main has this job.
     if: ${{ !inputs.skip_ios }}
     # Intel, as `testflight`: the arm64 Macs (macos-26) are waited for long, and at times are not given out at all, which
     # fails the job after 15 minutes. Xcode 27 comes only on the arm64 ones: back to those once uploads need it (the iOS
@@ -145,6 +192,8 @@ jobs:
       XCODEGEN_SHA256: 85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
       - uses: actions/download-artifact@v4
         with:
           name: web-dist
@@ -183,20 +232,26 @@ jobs:
           path: simulator
           if-no-files-found: warn
 
-  # Only when run by hand: signed with Apple Distribution and uploaded to TestFlight for internal testing. Never for a
-  # pull request, nor for what goes into main. Only when all the Apple secrets are set; without them, it says so in the
-  # job's summary and passes (CONTRIBUTING.md, "TestFlight").
+  # When run by hand, and in a release (release.yml, whose event this is then): signed with Apple Distribution and
+  # uploaded to TestFlight for internal testing. The app's version is the one of the Gasho.GPUI it has, and its build
+  # number the minute of the upload (ci/release-plan.mjs). Never for a pull request, nor for what goes into main. Without
+  # all the Apple secrets, a run by hand says so in the job's summary and passes, and a release fails (CONTRIBUTING.md,
+  # "TestFlight").
   testflight:
     name: testflight
     needs: [web, ios]
     # A job that needs a skipped one is skipped too, unless its `if` has a status function: hence `!cancelled()`, and the
     # results by name. `ios` may be missing only with skip_ios.
     if: >-
-      !cancelled() && github.event_name == 'workflow_dispatch' && needs.web.result == 'success' &&
-      (needs.ios.result == 'success' || (inputs.skip_ios && needs.ios.result == 'skipped'))
+      !cancelled() && needs.web.result == 'success' &&
+      (needs.ios.result == 'success' || (inputs.skip_ios && needs.ios.result == 'skipped')) &&
+      github.event_name == 'workflow_dispatch'
     # Intel, for the reasons at `ios`.
     runs-on: macos-26-intel
     timeout-minutes: 40
+    outputs:
+      uploaded: ${{ steps.upload.outputs.uploaded }}
+      build: ${{ steps.build.outputs.build }}
     env:
       XCODEGEN_VERSION: 2.49.1
       XCODEGEN_SHA256: 85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b
@@ -217,6 +272,9 @@ jobs:
           done
           if [ ${#missing[@]} -eq 0 ]; then
             echo "ready=true" >> "$GITHUB_OUTPUT"
+          elif [ "$RELEASE" = true ]; then
+            echo "::error::The Apple secrets are missing, so the release cannot be uploaded: ${missing[*]}"
+            exit 1
           else
             echo "ready=false" >> "$GITHUB_OUTPUT"
             {
@@ -226,8 +284,12 @@ jobs:
               echo "置き方は CONTRIBUTING.md の「TestFlight」にあります。"
             } >> "$GITHUB_STEP_SUMMARY"
           fi
+        env:
+          RELEASE: ${{ inputs.release }}
       - uses: actions/checkout@v4
         if: steps.secrets.outputs.ready == 'true'
+        with:
+          ref: ${{ inputs.ref }}
       - uses: actions/download-artifact@v4
         if: steps.secrets.outputs.ready == 'true'
         with:
@@ -243,15 +305,27 @@ jobs:
           echo "$RUNNER_TEMP/xcodegen/xcodegen/bin" >> "$GITHUB_PATH"
       - if: steps.secrets.outputs.ready == 'true'
         run: xcodegen generate --spec app/project.yml
-      - name: Sign and upload to TestFlight
+      - uses: actions/setup-node@v4
         if: steps.secrets.outputs.ready == 'true'
-        # A build number of its own for each run and each attempt of it.
-        run: ci/testflight.sh "$(( GITHUB_RUN_NUMBER * 10 + GITHUB_RUN_ATTEMPT ))"
-      - name: Summary
+        with:
+          node-version: 24
+      # Larger than the build number of every upload before: the minute it is now, or the release's smallest.
+      - id: build
+        if: steps.secrets.outputs.ready == 'true'
+        run: node ci/release-plan.mjs build-number "$MIN_BUILD"
+        env:
+          MIN_BUILD: ${{ inputs.min_build }}
+      - name: Sign and upload to TestFlight
+        id: upload
         if: steps.secrets.outputs.ready == 'true'
         run: |
+          ci/testflight.sh "$BUILD" "$VERSION"
+          echo "uploaded=true" >> "$GITHUB_OUTPUT"
           {
             echo "## TestFlight"
             echo
-            echo "ビルド $(( GITHUB_RUN_NUMBER * 10 + GITHUB_RUN_ATTEMPT )) を TestFlight に上げました（内部のテストだけ）。"
+            echo "バージョン $VERSION のビルド $BUILD を TestFlight に上げました（内部のテストだけ）。"
           } >> "$GITHUB_STEP_SUMMARY"
+        env:
+          BUILD: ${{ steps.build.outputs.build }}
+          VERSION: ${{ needs.web.outputs.version }}

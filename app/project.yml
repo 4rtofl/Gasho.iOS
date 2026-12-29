@@ -13,8 +13,9 @@ options:
   createIntermediateGroups: true
 settings:
   base:
+    # What goes to TestFlight has the version of the Gasho.GPUI it has, and a build number of the time of its upload
+    # (ci/testflight.sh, ci/release-plan.mjs): these two are only for the simulator.
     MARKETING_VERSION: "0.1.0"
-    # CI gives each TestFlight build its run number (ci/testflight.sh).
     CURRENT_PROJECT_VERSION: "1"
 targets:
   GashoCanary:

@@ -1,0 +1,142 @@
+# SPDX-FileCopyrightText: 2026 4rtofl
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# Uploads Gasho Canary for iPhone to TestFlight when 4rtofl/Gasho.GPUI has a new release of Gasho Canary (its tag
+# gpui-v<x.y.z>), with the page built from that tag and the app's version that of the release (4rtofl/Gasho.iOS#26,
+# 4rtofl/Gasho.Epic#1950). It runs when started (workflow_dispatch): by the Worker of 4rtofl/Gasho.Epic
+# (infra/release-trigger) every 15 minutes, without inputs, or by hand. Nothing is pinned, and no pull request moves a
+# pin.
+#
+# The plan job decides (ci/release-inputs.sh gathers, ci/release-plan.mjs decides, with its tests). The app is built
+# from a pair: the newest published release of Gasho.GPUI, and the commit of this repository that 4rtofl/Gasho.Epic's
+# main points to (its gitlink of the submodule Gasho.iOS; 4rtofl/Gasho.Epic#232, as Gasho.GPUI's release.yml): a pull
+# request merged into main here goes to TestFlight only once the pull request of Gasho.Epic that moves the gitlink is
+# merged. The upload before is told by the tags ios-v<x.y.z>-<build> of this repository. A newer release is uploaded
+# (those between are skipped), and so is the same release when the gitlink moved on; with the same pair, the run does
+# nothing and succeeds.
+#
+# The build job is ci.yml's jobs: the same checks as a pull request's (web, ios), and then the upload (testflight). A
+# check that fails stops the run before the upload, and the run fails: the iPhone keeps the build it has. The tag job
+# then tags the commit of this repository ios-v<x.y.z>-<build> (only the tag is pushed): its name says the release of
+# Gasho.GPUI, and it is on the commit the app was built from.
+#
+# The jobs after plan are named `release gpui-v<x.y.z> @ <the commit's first 7>` (ci.yml's with ` / web` and so on
+# after it): a run's title cannot say it, since the pair is known only after the plan. What tells of failed runs reads
+# the pair there (4rtofl/Gasho.Epic#1954), and so does the plan: a pair that failed in three runs is not built again,
+# so that it does not take a Mac every 15 minutes, until the pair changes or a run by hand says retry.
+#
+# A pull request that changes this file or the scripts of the plan runs the plan alone, as a trial: a workflow_dispatch
+# workflow can be started only once it is on the default branch. A trial reads only, and builds and uploads nothing.
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      retry:
+        description: 同じ組（Gasho.GPUI のリリースと Gasho.iOS のコミット）が 3 回落ちていても、もう 1 度組んで上げる
+        type: boolean
+        default: false
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - ci/release-inputs.sh
+      - ci/release-plan.mjs
+
+# Each job says what it may do: only tag writes.
+permissions: {}
+
+# One release at a time, and none is cut off: a run that waits is replaced by a newer one that waits (cancelled).
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('release-trial-{0}', github.ref) || 'release' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read # the runs of this workflow that failed
+    outputs:
+      upload: ${{ steps.plan.outputs.upload }}
+      gpui: ${{ steps.plan.outputs.gpui }}
+      version: ${{ steps.plan.outputs.version }}
+      ios: ${{ steps.plan.outputs.ios }}
+      min_build: ${{ steps.plan.outputs.min_build }}
+      name: ${{ steps.plan.outputs.name }}
+    steps:
+      # A release: main, with every tag (the uploads before). A trial: the commit of the pull request.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && 'main' || '' }}
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      # Gasho.GPUI and Gasho.Epic are public: the token only raises the rate limit there.
+      - id: plan
+        run: |
+          set -o pipefail
+          ci/release-inputs.sh > "$RUNNER_TEMP/inputs.json"
+          cat "$RUNNER_TEMP/inputs.json"
+          node ci/release-plan.mjs decide < "$RUNNER_TEMP/inputs.json"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RETRY: ${{ inputs.retry }}
+
+  # The checks and the upload, of the commit of this repository and the release of Gasho.GPUI the plan chose.
+  build:
+    name: ${{ needs.plan.outputs.name }}
+    needs: plan
+    if: github.event_name == 'workflow_dispatch' && needs.plan.outputs.upload == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+    with:
+      ref: ${{ needs.plan.outputs.ios }}
+      gpui: ${{ needs.plan.outputs.gpui }}
+      min_build: ${{ needs.plan.outputs.min_build }}
+      release: true
+    secrets: inherit
+
+  # Only after an upload: a run whose checks or upload failed leaves no tag, and the next run tries the pair again.
+  tag:
+    name: ${{ needs.plan.outputs.name }} / tag
+    needs: [plan, build]
+    if: needs.build.outputs.uploaded == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # the tag
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.ios }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Tag the commit the app was built from
+        run: |
+          tag="$(node ci/release-plan.mjs tag "$VERSION" "$BUILD")"
+          message="Gasho Canary $VERSION ($BUILD)
+
+          Gasho.GPUI: $GPUI ($GPUI_COMMIT)
+          Gasho.iOS: $IOS"
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            tag -a "$tag" -m "$message" "$IOS"
+          git push origin "refs/tags/$tag"
+          {
+            echo "## TestFlight"
+            echo
+            echo "バージョン $VERSION のビルド $BUILD を上げ、\`$tag\` を打ちました。"
+            echo
+            echo "- Gasho.GPUI：\`$GPUI\`（\`${GPUI_COMMIT:0:10}\`）"
+            echo "- Gasho.iOS：\`${IOS:0:10}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+          BUILD: ${{ needs.build.outputs.build }}
+          GPUI: ${{ needs.plan.outputs.gpui }}
+          GPUI_COMMIT: ${{ needs.build.outputs.gpui_commit }}
+          IOS: ${{ needs.plan.outputs.ios }}

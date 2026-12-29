@@ -46,7 +46,7 @@ const GROUND = "rgb(10, 10, 10)";
 const CODE = "ABCD-2345";
 /** After a key or a tap, for the screen to be drawn again: one that comes before is lost. */
 const DRAWN_MS = 400;
-/** Where a finger goes, in the app's screens of the commit in gasho-gpui.commit: see the pictures when they moved. */
+/** Where a finger goes, in the app's screens of the Gasho.GPUI the page was built from: see the pictures when they moved. */
 const CODE_BOX = [60, 348];
 const SERVER_URL = [200, 513];
 const REGISTER = [200, 570];

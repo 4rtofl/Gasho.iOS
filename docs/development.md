@@ -14,9 +14,8 @@ TestFlight の内部のテストだけで配っています（iOS 26 以上）�
 
 ## 中身
 
-- `gasho-gpui.commit`：組み込む Gasho.GPUI のコミット
 - `web/`：アプリを始めるページ（`index.html`・`index.js`）。`host.mjs` は、アプリが iPhone の機能を使うための `globalThis.gashoHost`（形は [Gasho.GPUI の `docs/web-host.md`](https://github.com/4rtofl/Gasho.GPUI/blob/main/docs/web-host.md)）
 - `app/`：Swift のアプリ（XcodeGen）。WKWebView に、アプリに入れたページを custom scheme `gasho://` で渡し、`gashoHost` の中身（通信・設定・ファイル・通知）を `Sources/Host` に持つ。アプリの名前は Gasho Canary、bundle ID は `org.Artofl.gasho.canary`
-- `ci/`：CI の台本。ページを組む、Chromium とシミュレーターで確かめる、TestFlight に上げる
+- `ci/`：CI の台本。組み込む Gasho.GPUI のリリースを取ってページを組む、Chromium とシミュレーターで確かめる、TestFlight に上げる
 
 貢献の決まりと、CI・組み込む Gasho.GPUI の進め方・TestFlight・iPhone で確かめることは [CONTRIBUTING.md](../CONTRIBUTING.md) にあります。
