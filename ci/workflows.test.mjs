@@ -116,16 +116,37 @@ test("a push to main does not upload to TestFlight", () => {
   assert.doesNotMatch(when, /push|refs\/heads\/main/);
 });
 
-// 完了の条件 10
-test("no commit of Gasho.GPUI is pinned: the page is built from what fetch-gpui.sh is told, or the newest tag", () => {
-  assert.equal(fs.existsSync(path.join(root, "gasho-gpui.commit")), false);
-  assert.equal(fs.existsSync(path.join(root, "ci/gpui-on-main.sh")), false);
-  for (const file of [".github/workflows/ci.yml", "ci/fetch-gpui.sh", "ci/build-web.sh", "REUSE.toml", "README.md", "docs/development.md"]) {
-    assert.doesNotMatch(read(file), /gasho-gpui\.commit|gpui-on-main/, file);
-  }
-  assert.match(job(ci, "web"), /ci\/fetch-gpui\.sh "\$GPUI"/);
-  assert.match(job(ci, "web"), /GPUI: \$\{\{ inputs\.gpui \}\}/);
-  assert.match(read("ci/fetch-gpui.sh"), /release-plan\.mjs embed/);
+// 4rtofl/Gasho.iOS#34
+test("sync runs twice daily and by hand, opening a PR only for the pin", () => {
+  const sync = read(".github/workflows/sync-gpui.yml");
+  assert.match(sync, /cron: "17 0,12 \* \* \*"/);
+  assert.match(sync, /workflow_dispatch:/);
+  assert.match(sync, /peter-evans\/create-pull-request@/);
+  assert.match(sync, /add-paths: gasho-gpui\.commit/);
+  assert.match(sync, /--exclude-drafts/);
+});
+
+test("sync skips identical commits and reuses a single PR branch", async () => {
+  const { updatePin } = await import("./sync-gpui.mjs");
+  const pin = "a".repeat(40);
+  const next = "b".repeat(40);
+  assert.equal(updatePin(pin, pin), false);
+  assert.equal(updatePin(pin, next), true);
+  assert.throws(() => updatePin(pin, ""));
+  assert.throws(() => updatePin("bad", next));
+  const sync = read(".github/workflows/sync-gpui.yml");
+  assert.match(sync, /^        branch: sync\/gpui-canary$/m);
+  assert.match(sync, /if: steps\.pin\.outputs\.changed == 'true'/);
+});
+
+test("ordinary CI uses the pin and release builds keep their explicit tag", () => {
+  assert.match(read("gasho-gpui.commit"), /^[0-9a-f]{40}\n$/);
+  const web = job(ci, "web");
+  assert.match(web, /GPUI: \$\{\{ inputs\.gpui \}\}/);
+  assert.match(web, /if \[ -z "\$GPUI" \] && \[ "\$EVENT" != workflow_dispatch \]/);
+  assert.match(web, /GPUI=\$\(cat gasho-gpui\.commit\)/);
+  assert.match(web, /ci\/fetch-gpui\.sh "\$GPUI"/);
+  assert.match(read(".github/workflows/release.yml"), /gpui: \$\{\{ needs\.plan\.outputs\.gpui \}\}/);
 });
 
 // 完了の条件 11
