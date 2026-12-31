@@ -56,7 +56,7 @@ gh run view <run の ID> -R 4rtofl/Gasho.iOS --log-failed
 | job | どこで | すること |
 | --- | --- | --- |
 | `fmt` | Linux | `reuse lint`。`ci/test_check_events.py`（`ci/check-events.py` が、シミュレーターの Metal の不具合とほかの落ち方を見分けるか、wasm が動き始めないときとログに秘密が出たとき、`Documents` に記録のほかのものがあるときに落ちるかの試験）。`ci/release-plan.test.mjs`・`ci/workflows.test.mjs`：`release.yml` の決め方と、workflow がいつ TestFlight に上げるかの試験（下の「[リリースの追いかけ](#リリースの追いかけ)」） |
-| `web` | Linux | `node --test web/host.test.mjs`：`gashoHost` のページの側の試験（下の「[gashoHost](#gashohost)」）。いちばん新しい `gpui-v*` のタグの Gasho.GPUI を取り（`ci/fetch-gpui.sh`。下の「[組み込む Gasho.GPUI](#組み込む-gashogpui)」）、アプリを wasm32 に組み、ページとライセンスの文を合わせて `web/dist` にする（`ci/build-web.sh`）。`web/dist` を Artifact `web-dist` に残す。できたページを Chromium（402×874）で開き、登録の画面・セッションの一覧・止まったときの画面を確かめる（`ci/check-page.mjs`）。画像を Artifact `web-shots` に残す |
+| `web` | Linux | `node --test web/host.test.mjs`：`gashoHost` のページの側の試験（下の「[gashoHost](#gashohost)」）。`gasho-gpui.commit` に記録した Gasho.GPUI を取り（`ci/fetch-gpui.sh`。下の「[組み込む Gasho.GPUI](#組み込む-gashogpui)」）、アプリを wasm32 に組み、ページとライセンスの文を合わせて `web/dist` にする（`ci/build-web.sh`）。`web/dist` を Artifact `web-dist` に残す。できたページを Chromium（402×874）で開き、登録の画面・セッションの一覧・止まったときの画面を確かめる（`ci/check-page.mjs`）。画像を Artifact `web-shots` に残す |
 | `ios` | macOS（Xcode 26、Intel） | `web-dist` を `app/web` に置き、XcodeGen（`app/project.yml`）で作ったプロジェクトをシミュレーター向けに組む。`ci/sim-test.sh` で、`app/Tests` の試験（`gashoHost` の Swift の側と、アプリに入っているページとライセンスの文）を流す。`ci/sim-smoke.sh` でアプリを起動し、ページが wasm を動かし始め、試験が Keychain に残した設定を読めたことを、`ci/check-events.py` で確かめる。最初の画面を描いたか・止まらなかったかも見るが、シミュレーターの Metal の不具合のときは warning にする（下の「[シミュレーターで描けないとき](#シミュレーターで描けないとき)」）。結果を job の要約に書く。画像（`simulator.png`）・アプリの記録（`events.jsonl`）・ログ・クラッシュの報告（`crash-reports/`）・Swift の試験の結果（`tests.log`・`tests.xcresult`）を Artifact `ios-simulator` に残す |
 | `testflight` | macOS（Xcode 26、Intel） | 手で流したとき（`workflow_dispatch`）と、`release.yml` から呼ばれたときだけ。PR と main への push では流れない。`web` と `ios` が通ってから流れる（手で流すときだけ、`ios` を飛ばせる）。下の「[TestFlight](#testflight)」の secret がすべてあるときだけ、署名して TestFlight に上げる。無ければ、手で流したときは、上げなかったことを job の要約に書いて通り、`release.yml` のときは落ちる |
 
@@ -64,9 +64,9 @@ Swift の側（`app/Sources`）は、したことと結果を、アプリの `Do
 
 ### 組み込む Gasho.GPUI
 
-アプリの画面は、Gasho.GPUI のアプリ（Gasho Canary）を wasm32 に組んだものです。組み込むのは、Gasho.GPUI の Gasho Canary のリリース（`gpui-v<x.y.z>` のタグ）です。コミットは固定しません（[4rtofl/Gasho.iOS#26](https://github.com/4rtofl/Gasho.iOS/issues/26)。前は `gasho-gpui.commit` に固定していました）。CI が `ci/fetch-gpui.sh` でタグのコミットを取って、Gasho.GPUI の台本（`scripts/web.ts`）で組みます。crate のバージョンは、Gasho.GPUI の `Cargo.lock` のままで、デスクトップと同じです。submodule にしないのは、Gasho.Epic の submodule の中に、また submodule ができるためです。
+アプリの画面は、Gasho.GPUI のアプリ（Gasho Canary）を wasm32 に組んだものです。組み込むのは、Gasho.GPUI の Gasho Canary のリリース（`gpui-v<x.y.z>` のタグ）です。CI が `ci/fetch-gpui.sh` で指定のコミットを取って、Gasho.GPUI の台本（`scripts/web.ts`）で組みます。crate のバージョンは、Gasho.GPUI の `Cargo.lock` のままで、デスクトップと同じです。submodule にしないのは、Gasho.Epic の submodule の中に、また submodule ができるためです。
 
-- PR と main への push の CI は、そのときいちばん新しい `gpui-v*` のタグで確かめます。Gasho.GPUI のリリースが出ると、同じコミットの CI でも、組み込むものが替わります。何を組んだかは、`web` の job の要約に出ます
+- PR と main への push の CI は `gasho-gpui.commit` のコミットを使います。`sync-gpui.yml` は毎日 9:17 と 21:17（日本時間）に公開済みの最新の Canary と比べ、差があれば `sync/gpui-canary` から main への PR を作成または更新します。Actions から main を指定して手動でも実行できます。PR の作成には Gasho Triage の Contents と Pull requests の書き込み権限を使います。何を組んだかは、`web` の job の要約に出ます
 - 手で流すときは、タグ（`gpui-v1.142.1`）か、コミット（40 桁のハッシュ。Gasho.GPUI の作業の途中のものを試すとき）を指定できます（下の「[main に入る前のものを、iPhone で試すとき](#main-に入る前のものをiphone-で試すとき)」）
 - アプリのバージョン（`CFBundleShortVersionString`）は、組み込んだタグのバージョンです。コミットを指定したときは、いちばん新しいタグのバージョンにします。Gasho.GPUI のソースのバージョンは、リリースのときだけ書き込まれる（タグのコミットのソースは古いまま）ので、`ci/fetch-gpui.sh` が、Gasho.GPUI の `scripts/release.ts apply` で同じバージョンを書き込んでから組みます
 - 組んだもの（`target/gasho-gpui-web`）は、CI のキャッシュに残します。同じコミット・同じバージョン・同じ台本なら、組み直しません
@@ -157,7 +157,7 @@ TestFlight の内部のテストに上げるのは、`testflight` の job です
 
 #### リリースの追いかけ
 
-Gasho.GPUI の Gasho Canary のリリース（`gpui-v*` のタグ）が出ると、人が何もしなくても、同じ中身のアプリが TestFlight に上がります（[4rtofl/Gasho.Epic#1950](https://github.com/4rtofl/Gasho.Epic/issues/1950)）。固定先を上げる PR は出しません。
+Gasho.GPUI の Gasho Canary のリリース（`gpui-v*` のタグ）が出ると、人が何もしなくても、同じ中身のアプリが TestFlight に上がります（[4rtofl/Gasho.Epic#1950](https://github.com/4rtofl/Gasho.Epic/issues/1950)）。CI 用の同期 PR のマージは待ちません。
 
 `.github/workflows/release.yml` が行います。Gasho.Epic のリリースの Worker（`infra/release-trigger`）が、ほかのリポジトリの `release.yml` と同じく 15 分ごとに `workflow_dispatch` で起動します。同時に走るのは 1 つだけです。
 
