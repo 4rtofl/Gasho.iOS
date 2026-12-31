@@ -52,11 +52,27 @@ struct Echo: Decodable {
     }
 }
 
+/// What the shell logged of `event` since the tests began (EventLog), without `at` and `event`.
+func logged(_ event: String) throws -> [[String: Any]] {
+    let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+    let log = try String(contentsOf: documents.appendingPathComponent("events.jsonl"), encoding: .utf8)
+    return try log.split(separator: "\n").compactMap { line in
+        var fields = try JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any]
+        guard fields?.removeValue(forKey: "event") as? String == event else {
+            return nil
+        }
+        fields?.removeValue(forKey: "at")
+        return fields
+    }
+}
+
 /// Waits until `condition` holds, and fails when it does not in time.
+///
+/// The time is for CI's Mac, on which the test server took 10 s for its first answer just after the simulator's start.
 @MainActor
 func eventually(
     _ what: String,
-    within seconds: TimeInterval = 10,
+    within seconds: TimeInterval = 30,
     file: StaticString = #filePath,
     line: UInt = #line,
     _ condition: @MainActor () async throws -> Bool

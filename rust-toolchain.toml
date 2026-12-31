@@ -1,9 +1,0 @@
-# SPDX-FileCopyrightText: 2026 4rtofl
-#
-# SPDX-License-Identifier: MPL-2.0
-
-# Stable Rust: one thread (gpui_platform::single_threaded_web), so no nightly atomics or build-std.
-[toolchain]
-channel = "stable"
-targets = ["wasm32-unknown-unknown"]
-components = ["rustfmt", "clippy"]

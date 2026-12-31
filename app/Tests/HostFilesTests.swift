@@ -81,6 +81,52 @@ final class HostFilesTests: XCTestCase {
         XCTAssertEqual(picked.count, 2)
     }
 
+    func testAPickerSwipedAwayGivesNothingAndLetsTheNextOpen() throws {
+        for (name, show) in [("photos", files.pickPhotos), ("documents", files.pickDocuments)] {
+            var picked: [Result<[HostFiles.File], HostFailure>] = []
+            files.pick { picked.append($0) }
+            show()
+            let sheet = try XCTUnwrap(shown.last?.presentationController, name)
+            XCTAssertTrue(sheet.delegate === files, "\(name): nothing else tells of the swipe")
+            sheet.delegate?.presentationControllerDidDismiss?(sheet)
+            XCTAssertEqual(picked, [.success([])], name)
+
+            var next: [Result<[HostFiles.File], HostFailure>] = []
+            files.pick { next.append($0) }
+            XCTAssertTrue(shown.last is UIAlertController, name)
+            XCTAssertEqual(next, [], "\(name): refused")
+            // Closes it for the next round.
+            files.documentPickerWasCancelled(UIDocumentPickerViewController(forOpeningContentTypes: [.item]))
+        }
+    }
+
+    func testAPickerClosedAfterPickingLosesNothing() async throws {
+        let text = try copy("a.txt", Data("a".utf8))
+        var picked: [Result<[HostFiles.File], HostFailure>] = []
+        files.pick { picked.append($0) }
+        files.pickDocuments()
+        let picker = try XCTUnwrap(shown.last as? UIDocumentPickerViewController)
+        let sheet = try XCTUnwrap(picker.presentationController)
+        files.documentPicker(picker, didPickDocumentsAt: [text])
+        // While the file is still to be read.
+        files.presentationControllerDidDismiss(sheet)
+        XCTAssertEqual(picked, [])
+        try await eventually("picked") { !picked.isEmpty }
+        XCTAssertEqual(picked, [.success([HostFiles.File(name: "a.txt", mime: "text/plain", data: Data("a".utf8))])])
+
+        // Nor does it close the next one.
+        var next: [Result<[HostFiles.File], HostFailure>] = []
+        files.pick { next.append($0) }
+        files.pickPhotos()
+        files.presentationControllerDidDismiss(sheet)
+        XCTAssertEqual(next, [])
+        let photos = try XCTUnwrap(shown.last as? PHPickerViewController)
+        files.picker(photos, didFinishPicking: [])
+        files.presentationControllerDidDismiss(try XCTUnwrap(photos.presentationController))
+        try await eventually("closed") { !next.isEmpty }
+        XCTAssertEqual(next, [.success([])])
+    }
+
     func testASecondPickerIsRefusedWhileOneIsOpen() {
         var answers: [Bool] = []
         files.pick { _ in answers.append(true) }

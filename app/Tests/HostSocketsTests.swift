@@ -123,7 +123,7 @@ final class HostSocketsTests: XCTestCase {
         _ = try await openEcho(1)
         post(UIApplication.didEnterBackgroundNotification)
         try await eventually("closed at the server") { try await Server.openSockets() == 0 }
-        XCTAssertEqual(events[1]?.count, 2, "the page hears nothing in the background")
+        XCTAssertEqual(events[1]?.count, 2, "the page hears nothing of it in the background")
 
         // One asked for meanwhile does not open.
         open(2, "/ws/echo")
@@ -139,6 +139,91 @@ final class HostSocketsTests: XCTestCase {
 
         // And it opens again.
         _ = try await openEcho(3)
+    }
+
+    // 12 of #14
+
+    /// As long as iOS lets an app run there, with some seconds to spare.
+    func testTheTextsOfTheFirstSecondsInTheBackgroundComeAndTheSocketStays() async throws {
+        let sockets = HostSockets()
+        XCTAssertEqual(sockets.backgroundGrace, 25)
+        sockets.emit = { [weak self] id, event in
+            self?.events[id, default: []].append(event)
+        }
+        self.sockets = sockets
+        _ = try await openEcho(1)
+        post(UIApplication.didEnterBackgroundNotification)
+        defer { post(UIApplication.willEnterForegroundNotification) }
+        for (count, text) in ["at once", "later", "later still"].enumerated() {
+            sockets.send(1, text)
+            try await eventually(text) { self.events[1]?.count == count + 3 }
+            XCTAssertEqual(events[1]?.last, .text(text))
+            try await Task.sleep(for: .seconds(1))
+        }
+
+        // Back in time: the same socket goes on.
+        post(UIApplication.willEnterForegroundNotification)
+        sockets.send(1, "back")
+        try await eventually("the text back") { self.events[1]?.count == 6 }
+        XCTAssertEqual(events[1]?.last, .text("back"))
+    }
+
+    /// iOS may say that the time is over before the grace is.
+    func testTheEndOfTheTimeIOSGivesClosesItAtOnce() async throws {
+        let sockets = HostSockets()
+        sockets.emit = { [weak self] id, event in
+            self?.events[id, default: []].append(event)
+        }
+        var kept: [Bool] = []
+        sockets.keepRunning = { kept.append($0) }
+        self.sockets = sockets
+        _ = try await openEcho(1)
+        post(UIApplication.didEnterBackgroundNotification)
+        defer { post(UIApplication.willEnterForegroundNotification) }
+        // What the task's expiration handler does.
+        sockets.suspend(expired: true)
+        XCTAssertEqual(kept, [true, false])
+        XCTAssertEqual(try logged("host-sockets-suspended").last?["expired"] as? Bool, true)
+        try await eventually("closed at the server") { try await Server.openSockets() == 0 }
+        XCTAssertEqual(events[1]?.count, 2)
+
+        post(UIApplication.willEnterForegroundNotification)
+        try await Task.sleep(for: .seconds(1))
+        XCTAssertEqual(events[1]?.dropFirst(2), [.close(code: 1006, reason: "")])
+        XCTAssertEqual(kept, [true, false])
+    }
+
+    func testThePageIsKeptRunningUntilTheSocketsCloseOrTheAppIsBack() async throws {
+        var kept: [Bool] = []
+        sockets.keepRunning = { kept.append($0) }
+        post(UIApplication.didEnterBackgroundNotification)
+        XCTAssertEqual(kept, [true])
+        XCTAssertNotNil(sockets.backgroundMs)
+        post(UIApplication.willEnterForegroundNotification)
+        XCTAssertEqual(kept, [true, false])
+        XCTAssertNil(sockets.backgroundMs)
+
+        post(UIApplication.didEnterBackgroundNotification)
+        try await eventually("closed") { kept.count == 4 }
+        post(UIApplication.willEnterForegroundNotification)
+        XCTAssertEqual(kept, [true, false, true, false])
+    }
+
+    func testTheLogSaysHowLongTheSocketsWereKeptAndNothingOfTheTexts() async throws {
+        _ = try await openEcho(1)
+        // Other tests' sockets hear of the background too, and log it: none of them has one open.
+        let before = try logged("host-sockets-suspended").filter { $0["sockets"] as? Int == 1 }.count
+        post(UIApplication.didEnterBackgroundNotification)
+        defer { post(UIApplication.willEnterForegroundNotification) }
+        sockets.send(1, "gasho-secret-text")
+        try await eventually("closed") {
+            try logged("host-sockets-suspended").filter { $0["sockets"] as? Int == 1 }.count > before
+        }
+        let event = try XCTUnwrap(logged("host-sockets-suspended").last { $0["sockets"] as? Int == 1 })
+        XCTAssertEqual(Set(event.keys), ["sockets", "texts", "backgroundMs", "expired"])
+        XCTAssertEqual(event["texts"] as? Int, events[1]?.dropFirst(2).count)
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(event["backgroundMs"] as? Int), 300)
+        XCTAssertEqual(event["expired"] as? Bool, false)
     }
 
     func testAMomentInTheBackgroundLeavesItOpen() async throws {

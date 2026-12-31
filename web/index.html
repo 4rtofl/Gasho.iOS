@@ -13,33 +13,59 @@ SPDX-License-Identifier: MPL-2.0
       content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"
     />
     <title>Gasho Canary</title>
-    <link data-trunk rel="rust" href="Cargo.toml" data-bin="gasho-ios-web" data-bindgen-target="web" data-wasm-opt="s" />
-    <script data-trunk type="module" src="index.js"></script>
-    <!-- `globalThis.gashoHost`, which index.js imports. -->
-    <link data-trunk rel="copy-file" href="host.mjs" />
-    <!-- The plugin's component turned into JavaScript by jco, and the fonts with their license (ci/build-web.sh). -->
-    <link data-trunk rel="copy-dir" href="plugin" />
-    <link data-trunk rel="copy-dir" href="fonts" />
+    <script type="module" src="index.js"></script>
     <style>
+      /* The app's own ground (Gasho.GPUI, src/ui/theme/palette.rs), until it draws its first screen. The app's launch
+         screen and web view have it too (app/Resources, Background). */
       html,
       body {
         margin: 0;
         height: 100%;
         overflow: hidden;
-        background: #ffffff;
+        background: #0a0a0a;
         -webkit-text-size-adjust: 100%;
       }
-      #status {
-        position: fixed;
-        inset: env(safe-area-inset-top) 1rem auto 1rem;
-        padding: 1rem;
-        font: 15px -apple-system, system-ui, sans-serif;
+      /* The screen for when the app stopped (index.js). */
+      #stopped {
+        box-sizing: border-box;
+        height: 100%;
+        overflow-y: auto;
+        padding: calc(env(safe-area-inset-top) + 24px) 24px calc(env(safe-area-inset-bottom) + 24px);
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+        font: 16px/1.6 -apple-system, system-ui, sans-serif;
+        color: #fafafa;
+      }
+      #stopped h1 {
+        margin: auto 0 0;
+        font-size: 20px;
+        line-height: 1.4;
+      }
+      #stopped p {
+        margin: 0;
+        font-size: 14px;
+        color: #a1a1a1;
         white-space: pre-wrap;
-        color: #202030;
+        overflow-wrap: anywhere;
+        user-select: text;
+        -webkit-user-select: text;
+      }
+      #stopped button {
+        flex: none;
+        margin-bottom: auto;
+        min-height: 48px;
+        border: 0;
+        border-radius: 8px;
+        font: inherit;
+        font-weight: 600;
+        background: #e5e5e5;
+        color: #171717;
+      }
+      #stopped button:active {
+        background: #d4d4d4;
       }
     </style>
   </head>
-  <body>
-    <p id="status" role="status">読み込んでいます…</p>
-  </body>
+  <body></body>
 </html>

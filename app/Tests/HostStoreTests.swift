@@ -19,7 +19,7 @@ final class HostStoreTests: XCTestCase {
         store.remove()
     }
 
-    // 7. That it is there after the app ends and starts again: ci/sim-smoke.sh, which launches the app twice.
+    // 7. That it is there after the app ends and starts again: the last test here, and ci/sim-smoke.sh.
 
     func testNoneIsSavedAtFirst() throws {
         XCTAssertNil(try store.read())
@@ -50,5 +50,14 @@ final class HostStoreTests: XCTestCase {
             XCTAssertEqual(attributes[kSecAttrAccessible as String] as? String,
                            kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly as String)
         }
+    }
+
+    /// Leaves settings where the app itself keeps them, for ci/sim-smoke.sh: started after the tests, the app finds them
+    /// (`host-start` in the event log). They are as the sample's screen left them on the phones that had it, which the
+    /// app is to take for none registered.
+    func testTheSettingsStayForTheAppsNextLaunch() throws {
+        let app = HostStore()
+        try app.write(#"{"server":"","sample":{"value":"見本","launches":3,"token":"gasho-secret-sample"}}"#)
+        XCTAssertNotNil(try app.read())
     }
 }

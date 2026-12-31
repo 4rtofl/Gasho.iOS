@@ -13,11 +13,11 @@ SPDX-License-Identifier: MPL-2.0
 <h1 align="center">Gasho for iOS</h1>
 
 <p align="center">
-  <strong>GPUI の画面を Swift のアプリの中で動かす、Gasho の iOS アプリ</strong>
+  <strong>デスクトップ版と同じ GPUI の画面を Swift のアプリの中で動かす、Gasho の iOS アプリ</strong>
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/status-TestFlight%20prototype-fe9a00" alt="状態: TestFlight で検証中の試作" />
+  <img src="https://img.shields.io/badge/status-TestFlight%20internal-fe9a00" alt="状態: TestFlight で内部テスト中" />
   <img src="https://img.shields.io/badge/license-MPL--2.0-08C" alt="License: MPL-2.0" />
   <img src="https://img.shields.io/badge/iOS%2026%2B-4493F8" alt="対応 OS: iOS 26 以上" />
   <a href="https://github.com/4rtofl/Gasho.iOS"><img src="https://img.shields.io/github/stars/4rtofl/Gasho.iOS?style=flat&label=%E2%98%85&color=08C" alt="GitHub stars" /></a>
@@ -37,11 +37,11 @@ SPDX-License-Identifier: MPL-2.0
 [Gasho](https://gasho.app) は、Claude Code や Codex などの AI コーディングエージェントを並行して動かすオープンソースのアプリです。このリポジトリでは、その iOS アプリを開発しています。
 
 > [!NOTE]
-> **現在は試作段階です。** iOS 26 以上の iPhone に向けた **Gasho Canary** を、TestFlight の内部テストで検証しています。一般向けにはまだ配布していません。表示されるのは動作を確かめるための見本の画面で、エージェントの操作はまだできません。
+> **現在は内部テストの段階です。** iOS 26 以上の iPhone に向けた **Gasho Canary** を、TestFlight の内部テストで検証しています。一般向けにはまだ配布していません。画面はデスクトップ版の Gasho Canary と同じもので、Gasho サーバーに登録すると、エージェントを操作できます。アプリを閉じているあいだと、裏に回して約 25 秒たった後の通知には、まだ対応していません（[4rtofl/Gasho.Epic#1660](https://github.com/4rtofl/Gasho.Epic/issues/1660)）。
 
 ## 仕組み
 
-デスクトップ版と同じ UI フレームワークの [GPUI](https://www.gpui.rs/) を WebAssembly（wasm32）向けにビルドし、Swift で作ったアプリの WKWebView の中で描画します。通信や通知など iPhone の機能が必要なときは、`gashoHost` という窓口を通して Swift 側に頼みます。
+[GPUI](https://www.gpui.rs/) で作ったデスクトップ版の Gasho Canary（[Gasho.GPUI](https://github.com/4rtofl/Gasho.GPUI)）を WebAssembly（wasm32）向けにビルドし、Swift で作ったアプリの WKWebView の中で描画します。通信や通知など iPhone の機能が必要なときは、`gashoHost` という窓口を通して Swift 側に頼みます。
 
 ```mermaid
 flowchart LR
@@ -51,29 +51,28 @@ flowchart LR
     end
     subgraph webview["WKWebView"]
       bridge["gashoHost のページ側"]
-      gpui["GPUI の画面<br/>wasm32"]
-      plugin["WASM プラグイン<br/>試作"]
+      gpui["Gasho.GPUI の画面<br/>wasm32"]
     end
   end
   host <--> bridge
   bridge <--> gpui
-  gpui <--> plugin
 ```
 
 ## 主な特徴
 
-- **画面は Rust と GPUI で描く。** 画面のコードは Rust で書き、1 本のスレッドで動く wasm としてアプリに同梱します。
+- **画面は Rust と GPUI で描く。** デスクトップ版の Gasho Canary と同じ Rust のコードを、1 本のスレッドで動く wasm としてアプリに同梱します。
 - **iPhone の機能は Swift が受け持つ。** HTTP と WebSocket の通信、Keychain への設定の保存、ファイルの選択と共有、通知、バッジ、クリップボードを `gashoHost` から使えます。
-- **プラグインも同じ WebView で動く。** WIT と Rust で作った試作の WASM コンポーネントを JavaScript に変換し、画面の部品を描けるか確かめています。
+- **プラグインの画面も表示できる。** プラグインのうち、`gasho-daemon` や Gasho サーバーの側で動く部分の画面を描けます。アプリの側で動く部分には、まだ対応していません。
 
 ## 検証していること
 
 TestFlight で iPhone に入れ、主に次の点を見ています。
 
+- 登録・会話・許可の確認への答え・添付・共有が、iPhone で一通りできること
 - 日本語入力の変換・確定・削除と、キーボードを出したときの表示
 - 文字・絵文字・アイコンの描画と、スクロールの滑らかさ
-- メモリーの使用量と、起動から最初の描画までの時間
-- 通知と、Keychain への保存
+- 起動から最初の描画までの時間と、しばらく使っても止まらないこと
+- 通知と、裏に回したアプリに戻ったときのつなぎ直し
 
 確認の手順は [CONTRIBUTING.md の「iPhone で確かめる」](./CONTRIBUTING.md#iphone-で確かめる) にあります。
 
@@ -93,7 +92,7 @@ Gasho 全体の使い方は、公式サイトにまとめています。
 
 Gasho はポリレポ構成です。Issue の管理と全リポジトリ共通の決まりは [4rtofl/Gasho.Epic](https://github.com/4rtofl/Gasho.Epic) にあります。
 
-- 試作の目的とディレクトリ構成：[docs/development.md](./docs/development.md)
+- アプリの形とディレクトリ構成：[docs/development.md](./docs/development.md)
 - 貢献のルールと手元での確認：[CONTRIBUTING.md](./CONTRIBUTING.md)
 - CI と TestFlight への配信：[CONTRIBUTING.md の「CI」](./CONTRIBUTING.md#ci)
 - `gashoHost` の設計：[CONTRIBUTING.md の「gashoHost」](./CONTRIBUTING.md#gashohost)

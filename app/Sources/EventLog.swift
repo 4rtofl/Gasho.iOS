@@ -7,6 +7,7 @@ import Foundation
 /// What the shell saw, one JSON object a line, in Documents/events.jsonl (and on stdout, after `GASHO_EVENT `):
 /// `{"event": <name>, "at": <ms since the process started>, ...fields}`. CI reads the file on the simulator
 /// (ci/sim-smoke.sh, ci/check-events.py). It starts empty at each launch.
+/// The Files app shows the folder while the app is on TestFlight alone, so nothing else goes there (app/project.yml).
 final class EventLog: @unchecked Sendable {
     static let shared = EventLog()
 

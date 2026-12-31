@@ -7,9 +7,9 @@ import UIKit
 
 /// The page's WebSockets (`webSocket` of web/host.mjs), each known by the id the page gave it.
 ///
-/// iOS stops the sockets of an app in the background without a word. So they are closed a moment after the app goes
-/// there, time enough for the page to say it is out of sight, and once the app is back the page hears each was cut
-/// (1006), and connects again at once.
+/// iOS lets an app run for some 30 s in the background, and then stops its sockets without a word. For most of that time
+/// they stay open and the page goes on, to notify of what comes. Then they are closed, and once the app is back the page
+/// hears each was cut (1006), and connects again at once.
 ///
 /// URLSession's delegate queue is the main queue, so everything here runs on the main actor.
 @MainActor
@@ -61,13 +61,23 @@ final class HostSockets: NSObject, URLSessionWebSocketDelegate {
     }
 
     var emit: @MainActor (Int, Event) -> Void = { _, _ in }
+    /// Told true when the app goes to the background and false when its sockets are closed there, or it is back before:
+    /// the page is to go on running in between.
+    var keepRunning: @MainActor (Bool) -> Void = { _ in }
     /// From the app's way to the background until its sockets close.
     let backgroundGrace: TimeInterval
+    /// How long the app has been in the background; nil when it is not.
+    var backgroundMs: Int? {
+        backgroundSince.map { Int((ContinuousClock.now - $0) / Duration.milliseconds(1)) }
+    }
 
     private var sockets: [Int: Socket] = [:]
     /// The sockets are closed for the background; the page is told once the app is back.
     private var suspended = false
     private var suspending: Task<Void, Never>?
+    private var backgroundSince: ContinuousClock.Instant?
+    /// How many texts came since then.
+    private var backgroundTexts = 0
     private var backgroundTask = UIBackgroundTaskIdentifier.invalid
     private lazy var session = URLSession(
         configuration: HostHTTP.configuration(),
@@ -75,7 +85,7 @@ final class HostSockets: NSObject, URLSessionWebSocketDelegate {
         delegateQueue: .main
     )
 
-    init(backgroundGrace: TimeInterval = 1) {
+    init(backgroundGrace: TimeInterval = 25) {
         self.backgroundGrace = backgroundGrace
         super.init()
         let center = NotificationCenter.default
@@ -182,6 +192,7 @@ final class HostSockets: NSObject, URLSessionWebSocketDelegate {
             opened(socket)
             // gasho-hub sends only texts.
             if case let .string(text) = message {
+                backgroundTexts += 1
                 tell(socket.id, .text(text))
             }
             receive(socket)
@@ -226,15 +237,21 @@ final class HostSockets: NSObject, URLSessionWebSocketDelegate {
         guard !suspended, suspending == nil else {
             return
         }
+        backgroundSince = .now
+        backgroundTexts = 0
         backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "gashoHost.sockets") { [weak self] in
-            MainActor.assumeIsolated { self?.suspend() }
+            MainActor.assumeIsolated { self?.suspend(expired: true) }
         }
-        suspending = after(backgroundGrace) { [weak self] in
-            self?.suspend()
+        // Without a task of its own, iOS may stop the app at any moment.
+        suspending = after(backgroundTask == .invalid ? 0 : backgroundGrace) { [weak self] in
+            self?.suspend(expired: false)
         }
+        keepRunning(true)
     }
 
-    private func suspend() {
+    /// `expired`: iOS says that the app's time in the background is over, before the grace is. Not private: tests cannot
+    /// have iOS say so.
+    func suspend(expired: Bool) {
         guard suspending != nil else {
             return
         }
@@ -246,7 +263,13 @@ final class HostSockets: NSObject, URLSessionWebSocketDelegate {
             socket.ending?.cancel()
             socket.task?.cancel(with: .goingAway, reason: nil)
         }
-        EventLog.shared.write("host-sockets-suspended", ["sockets": sockets.count])
+        EventLog.shared.write("host-sockets-suspended", [
+            "sockets": sockets.count,
+            "texts": backgroundTexts,
+            "backgroundMs": backgroundMs ?? 0,
+            "expired": expired,
+        ])
+        keepRunning(false)
         // Time for the close to go out, before iOS stops the app.
         let ending = backgroundTask
         backgroundTask = .invalid
@@ -256,12 +279,14 @@ final class HostSockets: NSObject, URLSessionWebSocketDelegate {
     }
 
     @objc private func entersForeground() {
+        backgroundSince = nil
         if let suspending {
             // Back before they were closed.
             suspending.cancel()
             self.suspending = nil
             UIApplication.shared.endBackgroundTask(backgroundTask)
             backgroundTask = .invalid
+            keepRunning(false)
         }
         guard suspended else {
             return
