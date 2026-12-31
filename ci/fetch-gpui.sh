@@ -9,7 +9,7 @@
 #
 #   fetch-gpui.sh [<tag gpui-v<x.y.z> | full commit hash>]
 #
-# Without an argument, it gets the newest tag gpui-v<x.y.z>, a release of Gasho Canary: no commit is pinned here
+# Without an argument, it gets the newest tag gpui-v<x.y.z>, a release of Gasho Canary: ordinary CI passes its pinned commit
 # (4rtofl/Gasho.iOS#26). The app's version is the tag's, or the newest tag's for a commit (ci/release-plan.mjs embed).
 # That version is written into Gasho.GPUI's source as its own release does (its scripts/release.ts apply: the source of
 # a tag says an older one), so that the page says the version of the desktop's app.

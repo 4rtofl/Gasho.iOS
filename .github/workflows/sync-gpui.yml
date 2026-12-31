@@ -1,0 +1,55 @@
+# SPDX-FileCopyrightText: 2027 4rtofl
+#
+# SPDX-License-Identifier: MPL-2.0
+
+name: Sync Gasho.GPUI Canary
+on:
+  schedule:
+    - cron: "17 0,12 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+concurrency: sync-gpui-canary
+
+jobs:
+  sync:
+    if: github.repository == '4rtofl/Gasho.iOS' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 24
+    - id: pin
+      env:
+        GH_TOKEN: ${{ github.token }}
+      shell: bash
+      run: |
+        gh release list -R 4rtofl/Gasho.GPUI --limit 100 --exclude-drafts --json tagName --jq '[.[].tagName]' |
+          node ci/sync-gpui.mjs
+    # Use the App so pushes to the sync branch trigger pull_request CI.
+    - id: app
+      if: steps.pin.outputs.changed == 'true'
+      uses: actions/create-github-app-token@v3
+      with:
+        client-id: Iv23liebq2CEJz3AseW8
+        private-key: ${{ secrets.TRIAGE_APP_PRIVATE_KEY }}
+        permission-contents: write
+        permission-pull-requests: write
+    - if: steps.pin.outputs.changed == 'true'
+      uses: peter-evans/create-pull-request@22a9089034f40e5a961c8808d113e2c98fb63676 # v7
+      with:
+        token: ${{ steps.app.outputs.token }}
+        branch: sync/gpui-canary
+        base: main
+        add-paths: gasho-gpui.commit
+        commit-message: CI用のGasho.GPUIを${{ steps.pin.outputs.tag }}に同期する
+        title: CI用のGasho.GPUIを${{ steps.pin.outputs.tag }}に同期する
+        body: |
+          [Canary ${{ steps.pin.outputs.tag }}](https://github.com/4rtofl/Gasho.GPUI/releases/tag/${{ steps.pin.outputs.tag }}) に更新します。
+          [変更点](https://github.com/4rtofl/Gasho.GPUI/compare/${{ steps.pin.outputs.from }}...${{ steps.pin.outputs.to }})
+          TestFlight はこの PR のマージを待たずに配信されます。

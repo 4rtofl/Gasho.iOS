@@ -4,8 +4,7 @@
 
 # Checks every pull request and every push to main: the license notices and the scripts' own tests (fmt), the page with
 # Gasho.GPUI's app built for wasm32 and opened in Chromium on Linux (web), and the app built for the iOS simulator,
-# tested and started there (ios). The Gasho.GPUI is its newest release of Gasho Canary (the tag gpui-v<x.y.z>): no
-# commit is pinned (ci/fetch-gpui.sh; 4rtofl/Gasho.iOS#26).
+# tested and started there (ios). Ordinary checks use the pinned Canary commit. Release builds supply their own tag.
 # When run by hand, it also signs the app and uploads it to TestFlight, if the Apple secrets are there (testflight;
 # 4rtofl/Gasho.iOS#2). A push to main uploads nothing (4rtofl/Gasho.iOS#30): release.yml does, when Gasho.GPUI has a new
 # release, through these same jobs (workflow_call).
@@ -69,7 +68,7 @@ concurrency:
 
 # fmt, web and ios are required checks, by name, of the commit whichever run made them. So a job that checks less than a
 # pull request's, or another thing, has another name: a skipped `ios` would count as passed, and so would the `web` and
-# `ios` of a run by hand with a Gasho.GPUI of its own choice, which may pass where the newest release does not. (The jobs
+# `ios` of a run by hand with a Gasho.GPUI of its own choice, which may pass where the pinned commit does not. (The jobs
 # of a release have release.yml's job's name before theirs.)
 jobs:
   fmt:
@@ -90,12 +89,12 @@ jobs:
       # What release.yml decides (ci/release-plan.mjs), and what the workflows say of when TestFlight is uploaded to.
       - run: node --test ci/release-plan.test.mjs ci/workflows.test.mjs
 
-  # The page the app bundles: Gasho.GPUI's app, of its newest release or of what a run by hand or a release names
+  # The page the app bundles: Gasho.GPUI's app, of the pinned commit or of what a run by hand or a release names
   # (ci/fetch-gpui.sh), built with its own script, and the page around it (ci/build-web.sh). Then the page in Chromium at
   # the size of an iPhone, with stand-ins for the Swift side and for gasho-hub (ci/check-page.mjs); the pictures are in
   # the Artifact web-shots.
   web:
-    name: ${{ inputs.gpui && !inputs.release && 'web (by hand)' || 'web' }}
+    name: ${{ github.event_name == 'workflow_dispatch' && !inputs.release && 'web (by hand)' || 'web' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     outputs:
@@ -112,8 +111,14 @@ jobs:
       - run: node --test web/host.test.mjs
       # The tag or commit, the app's version and the commit's hash are its outputs.
       - id: gpui
-        run: ci/fetch-gpui.sh "$GPUI"
+        run: |
+          if [ -z "$GPUI" ] && [ "$EVENT" != workflow_dispatch ]; then
+            GPUI=$(cat gasho-gpui.commit)
+            [[ "$GPUI" =~ ^[0-9a-f]{40}$ ]] || exit 1
+          fi
+          ci/fetch-gpui.sh "$GPUI"
         env:
+          EVENT: ${{ github.event_name }}
           GPUI: ${{ inputs.gpui }}
       # What Gasho.GPUI's script built, kept for the same commit, the same version and the same scripts of ours.
       - uses: actions/cache/restore@v4
@@ -176,7 +181,7 @@ jobs:
   # (app/Tests, ci/sim-test.sh). Then, started there, the page must load and start the wasm module (ci/sim-smoke.sh,
   # ci/check-events.py). The screenshot and the logs are kept as an Artifact.
   ios:
-    name: ${{ inputs.skip_ios && 'ios (skipped)' || (inputs.gpui && !inputs.release && 'ios (by hand)') || 'ios' }}
+    name: ${{ inputs.skip_ios && 'ios (skipped)' || (github.event_name == 'workflow_dispatch' && !inputs.release && 'ios (by hand)') || 'ios' }}
     needs: web
     # `inputs` is empty but when run by hand or by a release: every pull request and every push to main has this job.
     if: ${{ !inputs.skip_ios }}
