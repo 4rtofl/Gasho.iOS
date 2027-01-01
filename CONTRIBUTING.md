@@ -38,6 +38,7 @@ pipx run reuse==6.3.0 lint
 python3 -B -I ci/test_check_events.py
 node --test web/host.test.mjs
 node --test ci/workflows.test.mjs
+node --test ci/light.test.mjs
 ```
 
 Gasho.GPUI のアプリ（wasm32）と Xcode のビルドと試験（`ci/build-web.sh`・`xcodebuild`）は手元で流さず、PR の CI に任せます。落ちたら、次で読んで直します。
@@ -51,16 +52,36 @@ gh run view <run の ID> -R 4rtofl/Gasho.iOS --log-failed
 
 ## CI
 
-`.github/workflows/ci.yml` は、PR と main への push のたびに、次の job を流します（[4rtofl/Gasho.iOS#2](https://github.com/4rtofl/Gasho.iOS/issues/2)・[4rtofl/Gasho.iOS#14](https://github.com/4rtofl/Gasho.iOS/issues/14)）。Draft を外したときにも流れます。`testflight` だけは、手で流したときに流れます。
+`.github/workflows/ci.yml` は、PR と main への push のたびに、次の job を流します（[4rtofl/Gasho.iOS#2](https://github.com/4rtofl/Gasho.iOS/issues/2)・[4rtofl/Gasho.iOS#14](https://github.com/4rtofl/Gasho.iOS/issues/14)）。Draft を外したときにも流れます。`testflight` だけは、手で流したときに流れます。製品コードに触れない PR では、`web` と `ios` の重い手順を省きます（下の「[重い手順を省く PR](#重い手順を省く-pr)」）。
 
 | job | どこで | すること |
 | --- | --- | --- |
-| `fmt` | Linux | `reuse lint`。`ci/test_check_events.py`（`ci/check-events.py` が、シミュレーターの Metal の不具合とほかの落ち方を見分けるか、wasm が動き始めないときとログに秘密が出たとき、`Documents` に記録のほかのものがあるときに落ちるかの試験）。`ci/gpui-on-main.sh`：固定した Gasho.GPUI のコミットが、Gasho.GPUI の main にあるか（下の「[組み込む Gasho.GPUI](#組み込む-gashogpui)」）。`ci/workflows.test.mjs`：workflow がいつ TestFlight に上げるかの試験 |
+| `fmt` | Linux | `reuse lint`。`ci/test_check_events.py`（`ci/check-events.py` が、シミュレーターの Metal の不具合とほかの落ち方を見分けるか、wasm が動き始めないときとログに秘密が出たとき、`Documents` に記録のほかのものがあるときに落ちるかの試験）。`ci/gpui-on-main.sh`：固定した Gasho.GPUI のコミットが、Gasho.GPUI の main にあるか（下の「[組み込む Gasho.GPUI](#組み込む-gashogpui)」）。`ci/workflows.test.mjs`：workflow がいつ TestFlight に上げるかと、何を省くかの試験。`ci/light.test.mjs`：重い手順を省く PR の判定の試験 |
 | `web` | Linux | `node --test web/host.test.mjs`：`gashoHost` のページの側の試験（下の「[gashoHost](#gashohost)」）。固定したコミットの Gasho.GPUI を取り（`ci/fetch-gpui.sh`）、アプリを wasm32 に組み、ページとライセンスの文を合わせて `web/dist` にする（`ci/build-web.sh`）。`web/dist` を Artifact `web-dist` に残す。できたページを Chromium（402×874）で開き、登録の画面・セッションの一覧・止まったときの画面を確かめる（`ci/check-page.mjs`）。画像を Artifact `web-shots` に残す |
 | `ios` | macOS（Xcode 26、Intel） | `web-dist` を `app/web` に置き、XcodeGen（`app/project.yml`）で作ったプロジェクトをシミュレーター向けに組む。`ci/sim-test.sh` で、`app/Tests` の試験（`gashoHost` の Swift の側と、アプリに入っているページとライセンスの文）を流す。`ci/sim-smoke.sh` でアプリを起動し、ページが wasm を動かし始め、試験が Keychain に残した設定を読めたことを、`ci/check-events.py` で確かめる。最初の画面を描いたか・止まらなかったかも見るが、シミュレーターの Metal の不具合のときは warning にする（下の「[シミュレーターで描けないとき](#シミュレーターで描けないとき)」）。結果を job の要約に書く。画像（`simulator.png`）・アプリの記録（`events.jsonl`）・ログ・クラッシュの報告（`crash-reports/`）・Swift の試験の結果（`tests.log`・`tests.xcresult`）を Artifact `ios-simulator` に残す |
 | `testflight` | macOS（Xcode 26、Intel） | 手で流したとき（`workflow_dispatch`）だけ。PR と main への push では流れない。`web` と `ios` が通ってから流れる（`ios` は飛ばせる）。下の「[TestFlight](#testflight)」の secret がすべてあるときだけ、署名して TestFlight に上げる。無ければ、上げなかったことを job の要約に書いて通る |
 
 Swift の側（`app/Sources`）は、したことと結果を、アプリの `Documents/events.jsonl` に 1 行 1 つの JSON で書きます（`EventLog.swift`）。`at` は、アプリの起動からの ms です。起動の速さは、`host-running`（wasm が動き始めた）と `host-ready`（最初の画面を描いた）の `at` で比べます。端末のトークン・Cookie・設定の中身・会話の文は書きません。
+
+### 重い手順を省く PR
+
+main への PR で、変えたファイルがすべて次の一覧に入るときは、アプリのビルドと試験を省きます（[4rtofl/Gasho.Epic#2221](https://github.com/4rtofl/Gasho.Epic/issues/2221)）。1 つでも外れるときは、すべて流します。名前を変えたファイルは、前と後の両方の名前を見ます。
+
+- 根の `*.md`、`docs/`、`assets/readme/`（README のロゴ）
+- `LICENSE`、`LICENSES/`、`REUSE.toml`
+- `.github/ISSUE_TEMPLATE/`、`.github/chusai.json`、`.github/workflows/chusai.yml`、`.github/workflows/sub-pr-auto-merge.yml`
+
+| job | 省いたとき |
+| --- | --- |
+| `fmt` | 何も省かない |
+| `web` | `web/host.test.mjs` だけを流す。Gasho.GPUI のビルドと Chromium の確かめを省き、Artifact `web-dist`・`web-shots` は残さない |
+| `ios` | 手順をすべて省き、Mac を使わずに `ubuntu-latest` で終える。Artifact `ios-simulator` は残さない |
+
+- 必須のチェックの名前は変わらず、どれも成功で付きます。省いたわけと変えたファイルは、`web` の job の要約に出ます
+- 判定は `web` の手順 `light` で、main の側にある `ci/light.mjs` を使います。そのため、`ci/light.mjs` を書き換えた PR は、書き換える前の一覧で判定されます。判定が落ちたとき、変えたファイルを決められないときは、すべて流します
+- main への push、手で流したとき（TestFlight に上げるときも）、main のほかのブランチへの PR では、何も省きません
+- 一覧（`ci/light.mjs` の `LISTED`）に足すのは、省く手順と、その手順が動かすもの（`ci/`・`app/`・`web/`）のどれからも読まれていないと確かめたものだけにします。`ci/` と `ci.yml` は足しません。一覧にあるファイルを読むビルドや試験を足すときは、そのファイルを一覧から外します
+- `web` と `ios` に手順を足すときは、`if` に `light != 'true'` を付けます（`ci/workflows.test.mjs` が確かめる）
 
 ### 組み込む Gasho.GPUI
 
