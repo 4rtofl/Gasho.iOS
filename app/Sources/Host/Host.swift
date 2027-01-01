@@ -21,8 +21,9 @@ struct HostFailure: Error, Equatable {
 /// gasho://app.
 ///
 /// The device's token is in the settings, in the requests' headers and in some answers. The event log gets only what
-/// kind of thing happened and how it came out, never a value, a header or a URL. The run log gets what the app says of
-/// itself (`log`), with the tokens it knows of hidden (RunLog).
+/// kind of thing happened and how it came out, never a value, a header or a URL; of the message the app stopped with,
+/// only its harmless words (StopReason). The run log gets those too, and what the app says of itself (`log`), with the
+/// tokens it knows of hidden (RunLog).
 @MainActor
 final class Host: NSObject, WKScriptMessageHandlerWithReply {
     static let name = "gashoHost"
@@ -175,13 +176,15 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply {
             }
             log.write(level, from: text("from"), line)
             reply(nil, nil)
-        case "running", "ready", "failed":
+        case "running", "ready":
             // `at`, which every event has, is the time since the app was launched (EventLog).
             EventLog.shared.write("host-\(type)", [:])
-            if type == "failed" {
-                // Why is in the line the page told before (`log`).
-                log.write(.error, from: "shell", "the app stopped")
-            }
+            reply(nil, nil)
+        case "failed":
+            let why = StopReason.loggable(text("message"))
+            EventLog.shared.write("host-failed", why)
+            // The whole of it is in the line the app told before (`log`), if it did.
+            log.write(.error, from: "shell", "the app stopped at \(why["place"] ?? "…"): \(why["reason"] ?? "")")
             reply(nil, nil)
         default:
             EventLog.shared.write("host-refused", ["reason": "type"])

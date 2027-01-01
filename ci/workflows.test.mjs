@@ -2,8 +2,9 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-// Tests of what the workflow says (.github/workflows/ci.yml), read as text: when TestFlight is uploaded to, and what a
-// pull request that changes nothing the app is made of leaves out (ci/light.mjs). They do not run a workflow.
+// Tests of what the workflow says (.github/workflows/ci.yml), read as text: when TestFlight is uploaded to, what a pull
+// request that changes nothing the app is made of leaves out (ci/light.mjs), and that the simulator's steps end within
+// their limits. They do not run a workflow.
 //
 //   node --test ci/workflows.test.mjs
 
@@ -142,4 +143,21 @@ test("a light pull request still has its licenses checked and the light tests ru
     "actions/setup-node",
     "node --test web/host.test.mjs",
   ]);
+});
+
+// 4rtofl/Gasho.iOS#47：クラッシュの報告は、10 分より遅れて書かれることがある
+test("the waits for the crash reports are long, and end before the steps are cut off", () => {
+  /** What a script's line `name=<seconds>` or `name="${NAME:-<seconds>}"` says. */
+  const seconds = (script, name) => Number(new RegExp(`^${name}=(?:"\\$\\{\\w+:-)?(\\d+)`, "m").exec(script)?.[1]);
+  const limit = (script) => 60 * Number(key(steps(ios).find((step) => key(step, "run")?.startsWith(script)), "timeout-minutes"));
+  const smoke = read("ci/sim-smoke.sh");
+  const until = seconds(smoke, "reports_until");
+  // A minute for what comes after: the copies and the checks.
+  assert.ok(until <= limit("ci/sim-smoke.sh") - 60, `${until}`);
+  // More than 10 minutes are left even when the module and the first screen took all they may.
+  const left = until - seconds(smoke, "running_timeout") - seconds(smoke, "ready_timeout");
+  assert.ok(left > 600, `${left}`);
+  assert.ok(seconds(read("ci/sim-test.sh"), "reports_until") <= limit("ci/sim-test.sh") - 120);
+  const both = limit("ci/sim-smoke.sh") + limit("ci/sim-test.sh");
+  assert.ok(both < 60 * Number(key(head(ios), "timeout-minutes")), "the job's own limit is not reached");
 });

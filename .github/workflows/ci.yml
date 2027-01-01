@@ -212,11 +212,12 @@ jobs:
         if: needs.web.outputs.light != 'true'
         with:
           node-version: 24
-      # 10 to 18 minutes on Intel in the runs that passed it.
+      # 10 to 23 minutes on Intel. Up to minute 22, it also waits for the first crash report (ci/sim-test.sh).
       - name: Test Swift's side and what the app bundles
         if: needs.web.outputs.light != 'true'
         timeout-minutes: 25
         run: ci/sim-test.sh app/build simulator
+      # Most of the limit is for crash reports that macOS writes late (ci/sim-smoke.sh).
       - name: Start on the simulator and check
         if: always() && steps.build.outcome == 'success' && needs.web.outputs.light != 'true'
         timeout-minutes: 18

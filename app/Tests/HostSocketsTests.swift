@@ -59,7 +59,7 @@ final class HostSocketsTests: XCTestCase {
         let text = String(repeating: "会話の履歴です。", count: 150_000)
         XCTAssertGreaterThan(text.utf8.count, 3 * 1024 * 1024)
         sockets.send(1, text)
-        try await eventually("the text back", within: 30) { self.events[1]?.count == 3 }
+        try await eventually("the text back") { self.events[1]?.count == 3 }
         XCTAssertTrue(events[1]?.last == .text(text))
     }
 

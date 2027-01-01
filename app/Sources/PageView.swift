@@ -35,6 +35,9 @@ final class Page: NSObject, WKNavigationDelegate, WKUIDelegate {
         configuration.setURLSchemeHandler(SchemeHandler(root: root), forURLScheme: "gasho")
         // The app may open a link after the finger's tap is over, when WebKit no longer lets `window.open` through.
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = true
+        #if targetEnvironment(simulator)
+        SimulatorWebKit.waitForTheGPU(configuration.preferences)
+        #endif
         configuration.userContentController.addScriptMessageHandler(host, contentWorld: .page, name: Host.name)
 
         log = host.log

@@ -79,11 +79,13 @@ func runLogLines(_ log: RunLog) throws -> [[String: String]] {
 
 /// Waits until `condition` holds, and fails when it does not in time.
 ///
-/// The time is for CI's Mac, on which the test server took 10 s for its first answer just after the simulator's start.
+/// The time is for CI's Mac, on which the test server took 10 s for its first answer just after the simulator's start,
+/// and WebKit 32 s to start a page's process (run 53118334058). It ends before the test's own time
+/// (`-maximum-test-execution-time-allowance` in ci/sim-test.sh).
 @MainActor
 func eventually(
     _ what: String,
-    within seconds: TimeInterval = 30,
+    within seconds: TimeInterval = 90,
     file: StaticString = #filePath,
     line: UInt = #line,
     _ condition: @MainActor () async throws -> Bool

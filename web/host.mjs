@@ -27,7 +27,9 @@
 //   { type: "setBadge", count }
 //   { type: "clipboardWrite", text }
 //   { type: "clipboardRead" }                  [{ mime: "text/plain", text } or { mime: "image/…", body }]
-//   { type: "ready" }, { type: "failed" }      only noted; the page is told of them by onReady and onFailed
+//   { type: "ready" }                          only noted; the page is told of it by onReady
+//   { type: "failed", message }                only noted, without what may not be logged (StopReason.swift); the page
+//                                              is told of it by onFailed
 //   { type: "log", level, from, text }         a line of the app's log, which the shell keeps (RunLog.swift). `level` is
 //                                              "error", "warn", "info" or "debug", `from` the part that says it
 //   { type: "running" }                        only noted: the app's wasm module started. index.js posts it itself
@@ -165,7 +167,7 @@ export async function connectHost({
       tell({ type: "log", level, from, text });
     },
     failed(message) {
-      tell({ type: "failed" });
+      tell({ type: "failed", message: `${message}` });
       onFailed(message);
     },
   };

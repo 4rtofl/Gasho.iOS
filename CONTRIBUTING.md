@@ -118,7 +118,7 @@ main への PR で、変えたファイルがすべて次の一覧に入ると�
 - ページの側は `web/host.mjs`。ページ（`web/index.js`）は、アプリを始める前に `connectHost()` を待って `globalThis.gashoHost` に置く。Swift とやり取りする知らせの一覧は、このファイルの先頭にある
 - Swift の側は `app/Sources/Host`。`Host.swift` が、メッセージハンドラー `gashoHost` で知らせを受け、`HostHTTP`・`HostSockets`・`HostStore`・`HostFiles`・`HostNotifications` に渡す。受けるのは、`gasho://app` のメインフレームからだけ
 - バイナリは base64 の文字列で渡す（WebKit のメッセージは、型付きの配列を渡せない）
-- 設定の JSON・`cookie` のヘッダー・応答には、端末のトークンが入る。`EventLog` とログには、種類と結果だけを書き、値・ヘッダー・URL を書かない。CI は、試験のトークンに入れた `gasho-secret` を、`events.jsonl` と実行ログとシミュレーターのログから探し、あれば落とす（`ci/check-events.py --secrets`）
+- 設定の JSON・`cookie` のヘッダー・応答には、端末のトークンが入る。`EventLog` とログには、種類と結果だけを書き、値・ヘッダー・URL を書かない。アプリが止まったわけ（`host-failed`）だけは文から取るが、残すのは、panic したソースの場所（`place`）と、ふつうの英単語と小さい数（`reason`）だけにする。引用された中身・URL・トークンらしい語・日本語は落とす（`app/Sources/Host/StopReason.swift`）。CI は、試験のトークンに入れた `gasho-secret` を、`events.jsonl` と実行ログとシミュレーターのログから探し、あれば落とす（`ci/check-events.py --secrets`）
 - 接続の時間の制限：`URLSession` は、接続できたことを知らせない。1 秒（制限が 2 秒より短ければその半分）たっても応答が始まらないときだけ、同じ相手に TCP でもう 1 本つなぎ、制限までにそれもつながらなければ、`http` を reject する（`HostHTTP.swift` の `ConnectWatch`）
 - WebSocket：アプリが裏に回っても 25 秒は開いたままにして、届いた文をページに渡す。25 秒たつか、iOS が期限を先に知らせると閉じ、前に戻ったときに `close`（1006）をページに渡す。iOS が裏のアプリに許す時間は約 30 秒で、そのあとはソケットを知らせずに止めるため。閉じる前に戻れば、同じ接続を使い続ける（`HostSockets.swift`）
 - 裏のページ：WebKit は、見えなくなったページのプロセスを止める。返事を待っている `callAsyncJavaScript` があるあいだは止めないので、WebSocket を開いておくあいだだけ、待つだけの Promise を 1 つ呼んでおく（`Host.swift` の `keepRunning`）
@@ -154,7 +154,17 @@ GitHub の macOS のランナー（準仮想の GPU の VM）では、シミュ�
 
 `ci/check-events.py` は、最初の画面を描いた知らせが無いか、アプリが止まったとき、`crash-reports/` の報告がこの不具合だけ（`simulator_metal_bug`：SimMetalHost の `MTLReportFailure` の assert と、立ち直ったあとの `MTLSimApplicationContext` の中の null、WebKit の GPU の process の XPC の誤り。Intel の Mac では、上の null）なら、job を落とさずに要約に warning を書きます。画面が描けることは、`web` の job の Chromium と、実機で確かめます（下の「[iPhone で確かめる](#iphone-で確かめる)」）。報告が無いのに描けないとき、ほかの所で落ちたときは、job を落とします。Intel の Mac では、落ちた process の番号をログから取り、そのすべてに、この null を示す報告があるときだけ warning にします。
 
-Intel の Mac では、はじめのクラッシュの報告が書かれるまでに 6〜10 分かかり、2 つめからは 10 秒ほどで書かれます。そのため `ci/sim-test.sh` は、試験の前にアプリを 1 度開いて落とし、はじめの報告を試験のあいだに書かせます。
+次の報告は、判定の妨げにしません。これだけでは warning にもなりません（[4rtofl/Gasho.iOS#47](https://github.com/4rtofl/Gasho.iOS/issues/47)）。
+
+- Mac の Spotlight などが、Metal の読み込みの assert で落ちた報告
+- シミュレーターに初めから入っているアプリ（カレンダーなど）が、起動の時間切れ（watchdog、`0x8BADF00D` の `process-launch` と `scene-create`）で iOS に止められた報告。遅いランナーで起きます。ほかの理由で落ちた報告と、Gasho Canary と WebKit の process の報告は、時間切れでも許しません
+
+Intel の Mac では、はじめのクラッシュの報告が書かれるまでに 6〜17 分かかり、そのあとは 10 秒〜3 分ほどで書かれます。はじめの報告を待つあいだに起きたクラッシュは、10 分待っても報告が書かれないことがありました（run 53118334058 の 3 回目）。そのため、次のようにします。
+
+- `ci/sim-test.sh` は、試験の前にアプリを 1 度開いて落とし、はじめの報告を試験のあいだに書かせます。試験が終わっても書かれていなければ、手順が始まってから 22 分まで待ちます
+- `ci/sim-smoke.sh` は、起動の確かめのクラッシュの報告を、手順が始まってから 17 分まで待ちます。それでもそろわなければ、job を落とします
+
+WebKit は、GPU の process の返事を 15 秒だけ待ち、過ぎると、ページから WebGL を取り上げます（`WebProcess::gpuProcessTimeoutDuration`）。遅いランナーでは、はじめのシェーダーのコンパイルに 5〜15 秒以上かかるので、アプリが `Unable to create program object` で止まる回がありました。そのため、シミュレーター向けのビルドだけ、WebKit の内部の設定（`ChildProcessDebuggabilityEnabled`）でこの制限を外します（`app/Sources/SimulatorWebKit.swift`）。iPhone 向けのビルドには、このコードは入りません。GPU の process が落ちた記録の無いまま、アプリが止まったときは、わけによらず job を落とします。わけは、job の要約と `events.jsonl` の `host-failed` に出ます。
 
 シミュレーターの画像やアプリを手元で見るときは、ビルドせずに Artifact を受け取ります。
 

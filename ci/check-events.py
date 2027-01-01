@@ -20,12 +20,16 @@ Metal bug on GitHub's runners (simulator_metal_bug). Then each is a warning, and
 
   check-events.py <events.jsonl> [--wait host-running|host-ready] [--optional] [--stop-on-crash STARTED]
                   [--timeout SECONDS] [--log simulator.log] [--crash-folder FOLDER]
+  check-events.py --wait-reported FOLDER --log simulator.log [--timeout SECONDS]
   check-events.py --crash-reports FOLDER
   check-events.py --secrets LOG...
   check-events.py --documents FOLDER
 
 With --wait, it waits (up to --timeout) for an event of that name and fails if none comes; without it, it checks the
 conditions and prints a Markdown summary of what it saw. It exits 1 when a check fails.
+
+With --wait-reported, it waits until each of WebKit's GPU processes that crashed, by the log, has its crash report in the
+folder, and exits 1 when that takes longer than --timeout.
 
 With --secrets, it looks for SECRET in the logs instead, and fails when one has it or is not there. A log may be a
 folder, for all the files in it (the run log's, app/Sources/RunLog.swift); one that ends with .gz is unpacked.
@@ -79,20 +83,23 @@ def metal_host_crashed(since):
     return any(report.stat().st_mtime > started for report in CRASH_REPORTS.glob("SimMetalHost*.ips"))
 
 
-def wait(path, name, timeout, optional=False, crash_since=None):
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
+def wait(path, name, timeout, optional=False, crash_since=None, log=None, clock=time):
+    deadline = clock.monotonic() + timeout
+    while clock.monotonic() < deadline:
         events = read_events(path)
         found = find(events, name)
         if found:
             print(f"{name}: {json.dumps(found[0], ensure_ascii=False)}")
             return 0
-        # With --stop-on-crash, what will not come once the app stopped or the Metal host crashed is not waited for.
-        if crash_since is not None and (find(events, "host-failed") or metal_host_crashed(crash_since)):
-            print(f"::notice::Stopped waiting for `{name}`: the app stopped or the simulator's Metal host crashed",
-                  file=sys.stderr)
+        # With --stop-on-crash, what will not come once the app stopped, or the Metal host or WebKit's GPU process
+        # crashed, is not waited for.
+        if crash_since is not None and (
+            find(events, "host-failed") or metal_host_crashed(crash_since) or crashed_gpu_processes(log)
+        ):
+            print(f"::notice::Stopped waiting for `{name}`: the app stopped, or the simulator's Metal host or WebKit's "
+                  "GPU process crashed", file=sys.stderr)
             return 1
-        time.sleep(1)
+        clock.sleep(1)
     # An optional wait (--optional) only notes it: the check that follows says whether it matters.
     level = "notice" if optional else "error"
     print(f"::{level}::The page did not send `{name}` within {timeout:.0f} s", file=sys.stderr)
@@ -120,6 +127,36 @@ def reported(folder, log):
     return crashed_gpu_processes(log) <= {body.get("pid") for body in bodies if body}
 
 
+def wait_reported(folder, log, timeout, clock=time):
+    """Waits for the reports of WebKit's GPU processes that crashed. macOS writes the first ones on a Mac minutes late
+    (up to 17 in run 53142911481), and the next ones in seconds."""
+    started = clock.monotonic()
+    while not reported(folder, log):
+        if clock.monotonic() - started >= timeout:
+            print(f"::notice::A GPU process that crashed has no crash report after {timeout:.0f} s", file=sys.stderr)
+            return 1
+        clock.sleep(5)
+    print(f"Crash reports: there after {clock.monotonic() - started:.0f} s, for {len(crashed_gpu_processes(log))} crashes")
+    return 0
+
+
+# The code of a process that iOS killed because it did not do something in time.
+WATCHDOG = 0x8BADF00D
+
+
+def started_too_slowly(body):
+    """Whether the report is of an app of the simulator's own (its Calendar, MobileCal) that iOS killed as it had not
+    started in time. Only its slowness: not a crash, nor a time that was up once it ran."""
+    termination = body.get("termination") or {}
+    reasons = " ".join(reason for reason in termination.get("reasons") or [] if isinstance(reason, str))
+    return (
+        ".simruntime/Contents/Resources/RuntimeRoot/Applications/" in (body.get("procPath") or "")
+        and termination.get("namespace") == "FRONTBOARD"
+        and termination.get("code") == WATCHDOG
+        and re.search(r"WatchdogEvent: (process-launch|scene-create)\b", reasons) is not None
+    )
+
+
 def simulator_metal_bug(folder, log=None):
     """The crash reports that show the simulator's Metal bug, or [] when they do not all show it.
 
@@ -141,7 +178,8 @@ def simulator_metal_bug(folder, log=None):
     for a page that only clears. Counted as that bug only when each GPU process that crashed, by the log, has its own
     report and it shows that null, so that neither a crash without a report nor a report of an earlier launch passes.
     There Spotlight and others of the system's also abort, whatever the page draws, on an assert of Metal's loader
-    (MTLLoader sliceIDForDevice): that explains nothing, and does not matter either.
+    (MTLLoader sliceIDForDevice): that explains nothing, and does not matter either. Nor does an app of the simulator's
+    own that did not start in time on a slow Mac (started_too_slowly; MobileCal in run 53142911481).
     """
     reports = sorted(folder.glob("*.ips")) if folder and folder.exists() else []
     named = []
@@ -183,6 +221,8 @@ def simulator_metal_bug(folder, log=None):
             known = True
         elif not name.startswith("com.apple.WebKit") and "+[MTLLoader sliceIDForDevice:" in places:
             known = "MTLReportFailure" in places
+        elif not name.startswith("com.apple.WebKit") and started_too_slowly(body):
+            known = True
         else:
             # Any other process using the simulator's Metal (WebKit's GPU process, iconservicesagent) aborts on the
             # lost connection to the host.
@@ -222,8 +262,10 @@ def check(path, log, crash_folder=None):
 
     failed = at("host-failed")
     if failed:
-        lines.append(f"- **アプリが止まった知らせ（`host-failed`）**：{failed}。わけは Artifact の simulator.png")
-        drawing.append("the app stopped (`host-failed`; simulator.png shows why)")
+        event = find(events, "host-failed")[0]
+        why = " ".join(event[key] for key in ("place", "reason") if event.get(key)) or "わけの記録は無い"
+        lines.append(f"- **アプリが止まった知らせ（`host-failed`）**：{failed}。わけ：`{why}`（画面は Artifact の simulator.png）")
+        drawing.append(f"the app stopped (`host-failed`; simulator.png shows its screen): {why}")
 
     crashes = gpu_crashes(log)
     if crashes:
@@ -354,8 +396,7 @@ def main():
     parser.add_argument("--crash-reports", type=pathlib.Path)
     # With a check: the crash reports to tell the simulator's Metal bug by (simulator_metal_bug).
     parser.add_argument("--crash-folder", type=pathlib.Path)
-    # With --log: whether the crash reports of the GPU processes that crashed are in the folder yet (exit 1: not yet).
-    parser.add_argument("--reported", type=pathlib.Path)
+    parser.add_argument("--wait-reported", type=pathlib.Path)
     parser.add_argument("--secrets", type=pathlib.Path, nargs="+")
     parser.add_argument("--documents", type=pathlib.Path)
     args = parser.parse_args()
@@ -363,12 +404,12 @@ def main():
         return documents(args.documents)
     if args.secrets:
         return secrets(args.secrets)
-    if args.reported:
-        return 0 if reported(args.reported, args.log) else 1
+    if args.wait_reported:
+        return wait_reported(args.wait_reported, args.log, args.timeout)
     if args.crash_reports:
         return crash_reports(args.crash_reports)
     if args.wait:
-        return wait(args.events, args.wait, args.timeout, args.optional, args.stop_on_crash)
+        return wait(args.events, args.wait, args.timeout, args.optional, args.stop_on_crash, args.log)
     return check(args.events, args.log, args.crash_folder)
 
 

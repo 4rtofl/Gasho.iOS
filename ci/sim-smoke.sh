@@ -23,7 +23,11 @@ out="$(cd "$2" && pwd)"
 here="$(cd "$(dirname "$0")" && pwd)"
 bundle=org.Artofl.gasho.canary
 running_timeout="${RUNNING_TIMEOUT:-180}"
-ready_timeout="${READY_TIMEOUT:-60}"
+# The first shaders alone took up to 15 s and more on a slow Mac (app/Sources/SimulatorWebKit.swift).
+ready_timeout="${READY_TIMEOUT:-180}"
+# The crash reports are waited for until so many seconds after the start of this script: as long as the step's limit
+# (ci.yml, 18 minutes) leaves, as they may come more than 10 minutes late (ci/workflows.test.mjs).
+reports_until="${REPORTS_UNTIL:-1020}"
 
 udid=$("$here/sim-device.sh") || exit 1
 {
@@ -51,10 +55,10 @@ xcrun simctl launch --terminate-running-process \
 status=0
 started="$out/.started"
 python3 -I "$here/check-events.py" "$events" --wait host-running --timeout "$running_timeout" || status=1
-# The Metal host crashes at a different moment each run: the wait stops once it has (or the app stopped), and
-# check-events.py says below whether what did not come matters.
+# The Metal host, or WebKit's GPU process, crashes at a different moment each run: the wait stops once it has (or the
+# app stopped), and check-events.py says below whether what did not come matters.
 python3 -I "$here/check-events.py" "$events" --wait host-ready --timeout "$ready_timeout" --optional \
-  --stop-on-crash "$started" || true
+  --stop-on-crash "$started" --log "$out/simulator.log" || true
 sleep 2
 xcrun simctl io "$udid" screenshot "$out/simulator.png" || status=1
 
@@ -67,27 +71,26 @@ xcrun simctl terminate "$udid" "$bundle" 2>/dev/null || true
 
 # The crash reports the run made: WebKit's GPU process's, and the simulator's Metal host's on the Mac's side. They are
 # written a while after the crash (50 s in run 50630252357): when the app did not draw its first screen, or stopped, wait
-# up to 120 s for the Metal host's report, then a little more for the others. On Intel, up to 600 s for WebKit's: the
-# first report on a Mac took 6 to 10 minutes there, the next ones 10 s (run 51656689568); ci/sim-test.sh has the first
-# one written while the tests run.
+# up to 120 s for the Metal host's report, then a little more for the others. On Intel the Metal host stays, and WebKit's
+# own reports are what is waited for: the first ones on a Mac take 6 to 17 minutes there, the next ones 10 s to 3
+# minutes; ci/sim-test.sh has the first one written before this script starts.
 reports="$HOME/Library/Logs/DiagnosticReports"
 if ! grep -q '"host-ready"' "$out/events.jsonl" || grep -q '"host-failed"' "$out/events.jsonl" \
   || grep -q "gpuProcessExited: reason=Crash" "$out/simulator.log"; then
-  limit=$((SECONDS + 120))
-  [ "$(uname -m)" != x86_64 ] || limit=$((SECONDS + 600))
-  while [ "$SECONDS" -lt "$limit" ]; do
-    if [ -n "$(find "$reports" -type f -newer "$started" -name 'SimMetalHost*.ips' 2>/dev/null)" ]; then
-      sleep 15
-      break
-    fi
-    # On Intel the Metal host stays: WebKit's own reports are what is waited for.
-    if [ "$(uname -m)" = x86_64 ] && python3 -I "$here/check-events.py" --reported "$reports" --log "$out/simulator.log"
-    then
-      sleep 2
-      break
-    fi
-    sleep 1
-  done
+  if [ "$(uname -m)" = x86_64 ]; then
+    left=$((reports_until - SECONDS))
+    python3 -I "$here/check-events.py" --wait-reported "$reports" --log "$out/simulator.log" --timeout "$left" || true
+    sleep 2
+  else
+    limit=$((SECONDS + 120))
+    while [ "$SECONDS" -lt "$limit" ]; do
+      if [ -n "$(find "$reports" -type f -newer "$started" -name 'SimMetalHost*.ips' 2>/dev/null)" ]; then
+        sleep 15
+        break
+      fi
+      sleep 1
+    done
+  fi
 fi
 mkdir -p "$out/crash-reports"
 find "$reports" -type f -newer "$started" \( -name '*.ips' -o -name '*.crash' \) \

@@ -116,7 +116,7 @@ final class HostPageTests: XCTestCase {
     }
 
     private func connected() async throws {
-        try await eventually("connected", within: 30) {
+        try await eventually("connected") {
             (try? await self.js("return globalThis.connected === true")) as? Bool == true
         }
     }
@@ -133,7 +133,7 @@ final class HostPageTests: XCTestCase {
         let answer = try await js("""
             const response = await gashoHost.http({
               method: "POST", url, headers: [["cookie", cookie]], body: new TextEncoder().encode("本文"),
-              redirects: "manual", connectTimeoutMs: 5000, timeoutMs: 15000, maxBytes: 100000,
+              redirects: "manual", connectTimeoutMs: 60000, timeoutMs: 90000, maxBytes: 100000,
             });
             return { status: response.status, body: new TextDecoder().decode(response.body) };
             """, ["url": Server.url("/echo").absoluteString, "cookie": Server.cookie]) as? [String: Any]
@@ -148,7 +148,7 @@ final class HostPageTests: XCTestCase {
         let reason = try await js("""
             try {
               await gashoHost.http({ method: "GET", url: "http://127.0.0.1:1/", headers: [], body: null,
-                redirects: "follow", connectTimeoutMs: 5000, timeoutMs: 5000, maxBytes: 100 });
+                redirects: "follow", connectTimeoutMs: 60000, timeoutMs: 90000, maxBytes: 100 });
               return "answered";
             } catch (error) {
               return error.message;
@@ -162,7 +162,7 @@ final class HostPageTests: XCTestCase {
             const heard = [];
             const text = "あ".repeat(1000000);
             await new Promise((resolve) => {
-              const socket = gashoHost.webSocket({ url, headers: [["cookie", cookie]], connectTimeoutMs: 5000 }, (event) => {
+              const socket = gashoHost.webSocket({ url, headers: [["cookie", cookie]], connectTimeoutMs: 60000 }, (event) => {
                 heard.push(event.type);
                 if (heard.length === 2) {
                   heard.push(JSON.parse(event.data).filter(([name]) => name === "cookie").map(([, value]) => value)[0]);
@@ -175,12 +175,12 @@ final class HostPageTests: XCTestCase {
               });
             });
             const closed = await new Promise((resolve) => {
-              gashoHost.webSocket({ url: closing, headers: [], connectTimeoutMs: 5000 }, (event) => {
+              gashoHost.webSocket({ url: closing, headers: [], connectTimeoutMs: 60000 }, (event) => {
                 if (event.type !== "open") resolve(event);
               });
             });
             const failed = await new Promise((resolve) => {
-              gashoHost.webSocket({ url: denying, headers: [], connectTimeoutMs: 5000 }, resolve);
+              gashoHost.webSocket({ url: denying, headers: [], connectTimeoutMs: 60000 }, resolve);
             });
             return { heard: heard.map(String), closed: closed.code, failed: failed.status };
             """, [
@@ -228,7 +228,7 @@ final class HostPageTests: XCTestCase {
         let page = try XCTUnwrap(page)
         try await js("globalThis.before = true; return true;")
         page.webViewWebContentProcessDidTerminate(page.webView)
-        try await eventually("a new page", within: 30) {
+        try await eventually("a new page") {
             (try? await self.js("return connected === true && globalThis.before === undefined")) as? Bool == true
         }
     }
@@ -250,6 +250,8 @@ final class HostPageTests: XCTestCase {
         XCTAssertEqual(lines[0]["text"], why)
         XCTAssertEqual(lines[1]["level"], "error")
         XCTAssertEqual(lines[1]["from"], "shell")
+        // What an app that tells no lines leaves.
+        XCTAssertEqual(lines[1]["text"], "the app stopped at src/app.rs:12:5: no such tile 7")
     }
 
     func testTheTokenInTheSettingsIsNotInTheRunLog() async throws {
@@ -386,6 +388,27 @@ final class HostPageTests: XCTestCase {
         XCTAssertEqual(try logged("host-allow-notifications").last as? [String: Bool], ["allowed": false])
     }
 
+    /// The message itself goes to the page's own screen; the event log gets what may be logged of it (StopReason).
+    func testWhyTheAppStoppedIsLogged() async throws {
+        try await js("""
+            gashoHost.failed(`アプリが止まりました: panicked at src/main.rs:5:7:
+            called \\`Result::unwrap()\\` on an \\`Err\\` value: "Unable to create program object" ${cookie}`);
+            return true;
+            """, ["cookie": Server.cookie])
+        try await eventually("host-failed") { try !logged("host-failed").isEmpty }
+        XCTAssertEqual(try logged("host-failed").last as? [String: String], [
+            "place": "src/main.rs:5:7",
+            "reason": "called Result::unwrap on an Err value Unable to create program object",
+        ])
+    }
+
+    /// Without it, WebKit takes WebGL away from a page whose first shaders take more than 15 s, as on CI's Macs.
+    func testTheSimulatorsWebKitWaitsForASlowGPU() throws {
+        let preferences = try XCTUnwrap(page).webView.configuration.preferences
+        XCTAssertEqual(SimulatorWebKit.waitsForTheGPU(preferences), true)
+        XCTAssertEqual(SimulatorWebKit.waitsForTheGPU(WKPreferences()), false, "not by itself")
+    }
+
     // 12 of #14
 
     private func post(_ name: Notification.Name) {
@@ -399,7 +422,7 @@ final class HostPageTests: XCTestCase {
         try await js("""
             globalThis.heard = [];
             await new Promise((resolve) => {
-              globalThis.socket = gashoHost.webSocket({ url, headers: [], connectTimeoutMs: 5000 }, (event) => {
+              globalThis.socket = gashoHost.webSocket({ url, headers: [], connectTimeoutMs: 60000 }, (event) => {
                 heard.push(event.type);
                 if (heard.length === 2) resolve();
                 // Not at once, as the app: a page that is stopped runs no timer.
