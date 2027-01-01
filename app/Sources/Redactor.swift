@@ -244,6 +244,8 @@ private struct Finder {
         .map { Array($0.utf8) }
     private static let keyStarts = ["ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_"].map { Array($0.utf8) }
     private static let urlEnds = Array("\"<>`".utf8)
+    /// What may come between a port and the end of what a URL is in.
+    private static let portEnds = Array(":,.;)]}'".utf8)
     private static let valueEnds = Array("&,;\"')".utf8)
     private static let separator = Array("://".utf8)
 
@@ -386,7 +388,9 @@ private struct Finder {
         guard let port = first(from, hostEnd, where: { $0 == Byte.colon }) else {
             return nil
         }
-        if port + 1 < hostEnd, text[port + 1..<hostEnd].allSatisfy(isDigit) {
+        // What comes right after a port may be the line's: "not handed over to http://host:7740: why".
+        let after = first(port + 1, hostEnd) { !isDigit($0) } ?? hostEnd
+        if after > port + 1, text[after..<hostEnd].allSatisfy(Self.portEnds.contains) {
             return nil
         }
         // After the ":" is no port, but a password with a "/" or a "?" that should have been encoded. With a "?", the "@"
