@@ -34,8 +34,7 @@ final class Redactor: @unchecked Sendable {
         let bytes = Array(value.utf8)
         lock.withLock {
             secrets.add(bytes)
-            secrets.add(percentEncoded(bytes, digits: "0123456789ABCDEF"))
-            secrets.add(percentEncoded(bytes, digits: "0123456789abcdef"))
+            secrets.add(percentEncoded(bytes))
         }
     }
 
@@ -74,15 +73,16 @@ final class Redactor: @unchecked Sendable {
         return String(decoding: bytes, as: UTF8.self)
     }
 
-    /// The text with its secrets hidden; nil when that changes nothing. All are looked for in the text as it is, and
-    /// hidden at once, parts that overlap as one: so none keeps another from finding its own.
+    /// The text with its secrets hidden; nil when that changes nothing. All, and each key, are looked for in the text as
+    /// it is, and hidden at once, parts that overlap as one: so none keeps another from finding its own.
     private static func hideOnce(_ text: [UInt8], _ secrets: Secrets) -> [UInt8]? {
         var finder = Finder(text)
         finder.urls()
         // Before the others are among them.
         let queries = finder.parts.filter(\.isQuery)
         secrets.find(in: text) { finder.hide($0, $1) }
-        finder.values(queries: queries)
+        finder.schemes()
+        finder.keys(queries: queries)
         finder.shapes()
         guard !finder.parts.isEmpty else {
             return nil
@@ -112,9 +112,9 @@ final class Redactor: @unchecked Sendable {
     }
 }
 
-/// As a URL has it, with these digits.
-private func percentEncoded(_ value: [UInt8], digits: String) -> [UInt8] {
-    let digits = Array(digits.utf8)
+/// As a URL has it.
+private func percentEncoded(_ value: [UInt8]) -> [UInt8] {
+    let digits = Array("0123456789ABCDEF".utf8)
     return value.flatMap { byte -> [UInt8] in
         if isAlphanumeric(byte) || Array("-_.~".utf8).contains(byte) {
             return [byte]
@@ -127,8 +127,8 @@ private func percentEncoded(_ value: [UInt8], digits: String) -> [UInt8] {
 private struct Secrets {
     static let shortest = 6
 
-    /// By their first bytes: a secret has as many at least. So each place of a text is looked at once, however many they
-    /// are.
+    /// By their first bytes, in lower case: a secret has as many at least. At each place of a text, only those that start
+    /// as it does are compared with it.
     private var byStart: [UInt64: [[UInt8]]] = [:]
     /// Which bytes one of them starts with.
     private var first = [Bool](repeating: false, count: 256)
@@ -136,7 +136,7 @@ private struct Secrets {
     private static func start(_ bytes: [UInt8], _ from: Int) -> UInt64 {
         var start: UInt64 = 0
         for index in from..<from + shortest {
-            start = start << 8 | UInt64(bytes[index])
+            start = start << 8 | UInt64(lowercased(bytes[index]))
         }
         return start
     }
@@ -152,13 +152,38 @@ private struct Secrets {
         }
     }
 
+    /// Whether `secret` is at `from`, the two digits after a "%" in any case: a URL may have them in either.
+    private static func starts(_ text: [UInt8], _ from: Int, with secret: [UInt8]) -> Bool {
+        guard text.count - from >= secret.count else {
+            return false
+        }
+        var digits = 0
+        for index in 0..<secret.count {
+            let (theirs, ours) = (text[from + index], secret[index])
+            if digits > 0 {
+                digits -= 1
+                if lowercased(theirs) != lowercased(ours) {
+                    return false
+                }
+                continue
+            }
+            if theirs != ours {
+                return false
+            }
+            if ours == UInt8(ascii: "%") {
+                digits = 2
+            }
+        }
+        return true
+    }
+
     func find(in text: [UInt8], _ found: (_ from: Int, _ to: Int) -> Void) {
         guard !byStart.isEmpty, text.count >= Self.shortest else {
             return
         }
         for from in 0...text.count - Self.shortest where first[Int(text[from])] {
             let longest = byStart[Self.start(text, from)]?
-                .filter { text[from...].starts(with: $0) }
+                .filter { Self.starts(text, from, with: $0) }
                 .map(\.count)
                 .max()
             if let longest {
@@ -170,6 +195,10 @@ private struct Secrets {
 
 private func isUpper(_ byte: UInt8) -> Bool {
     (UInt8(ascii: "A")...UInt8(ascii: "Z")).contains(byte)
+}
+
+private func lowercased(_ byte: UInt8) -> UInt8 {
+    isUpper(byte) ? byte + 0x20 : byte
 }
 
 private func isLower(_ byte: UInt8) -> Bool {
@@ -292,8 +321,7 @@ private struct Finder {
             return false
         }
         for index in 0..<end.count {
-            let byte = text[to - end.count + index]
-            if (isUpper(byte) ? byte + 0x20 : byte) != end[index] {
+            if lowercased(text[to - end.count + index]) != end[index] {
                 return false
             }
         }
@@ -467,50 +495,80 @@ private struct Finder {
         return found
     }
 
+    /// A place, and where what starts there ends: for each place up to there it is the same, and not looked for again. So
+    /// many keys within one value take no longer than one.
+    private typealias Ending = (from: Int, end: Int)
+
+    /// Where the value at `from` that is not in quotes ends.
+    private func valueEnd(_ from: Int, _ seen: inout Ending?) -> Int {
+        if let seen, (seen.from...seen.end).contains(from) {
+            return seen.end
+        }
+        let end = nextEnd(from, marks: Self.valueEnds, controls: false)
+        seen = (from, end)
+        return end
+    }
+
+    private func lineEnd(_ from: Int, _ seen: inout Ending?) -> Int {
+        if let seen, (seen.from...seen.end).contains(from) {
+            return seen.end
+        }
+        let end = first(from, count) { $0 == Byte.carriageReturn || $0 == Byte.lineFeed } ?? count
+        seen = (from, end)
+        return end
+    }
+
     /// The end of the word at `from` that a value is, with its scheme (`Bearer x`, `Bearer "x"`). `around`: the quote that
     /// what it is in starts with, which is not one of the value's.
-    private func valueEnd(_ from: Int, around: Quote?) -> Int {
-        let wordEnd = nextEnd(from, marks: Self.valueEnds, controls: false)
+    private func valueEnd(_ from: Int, around: Quote?, _ seen: inout Ending?) -> Int {
+        let wordEnd = valueEnd(from, &seen)
         guard isScheme(from, wordEnd) else {
             return wordEnd
         }
         let value = pastBlanks(wordEnd, lines: false)
         guard let (quote, inner) = quotedValue(wordEnd, value, around: around) else {
-            return nextEnd(value, marks: Self.valueEnds, controls: false)
+            return valueEnd(value, &seen)
         }
         let close = closing(quote, inner, inLine: false)
         return close.closed ? close.at + quote.slashes + 1 : close.at
     }
 
-    mutating func values(queries: [Part]) {
+    /// The next word from `from` on.
+    private func nextWord(_ from: Int) -> (from: Int, to: Int)? {
+        first(from, count, where: isWord).map { ($0, endOfWord($0)) }
+    }
+
+    /// Hides what follows Bearer and Basic.
+    mutating func schemes() {
+        var seen: Ending?
+        var index = 0
+        while let (from, to) = nextWord(index) {
+            index = to
+            let value = pastBlanks(to, lines: false)
+            guard value > to, isScheme(from, to) else {
+                continue
+            }
+            let around = quoteBefore(from)
+            if let (quote, inner) = quotedValue(to, value, around: around) {
+                hideValue(inner, closing(quote, inner, inLine: false).at)
+            } else {
+                hideValue(value, valueEnd(value, around: around, &seen))
+            }
+        }
+    }
+
+    /// Hides the values of the keys, each by itself: what is of one value may be the name of another key, whose value
+    /// follows.
+    mutating func keys(queries: [Part]) {
+        var seen: Ending?
+        var seenLine: Ending?
         var query = 0
         var index = 0
-        while index < count {
-            guard isWord(text[index]) else {
-                index += 1
-                continue
-            }
-            let from = index
-            let wordEnd = endOfWord(from)
-            index = wordEnd
-            if isScheme(from, wordEnd) {
-                let value = pastBlanks(wordEnd, lines: false)
-                if value == wordEnd {
-                    continue
-                }
-                let around = quoteBefore(from)
-                if let (quote, inner) = quotedValue(wordEnd, value, around: around) {
-                    index = closing(quote, inner, inLine: false).at
-                    hideValue(inner, index)
-                } else {
-                    index = valueEnd(value, around: around)
-                    hideValue(value, index)
-                }
-                continue
-            }
-            var ofLine = Self.lineKeys.contains { ends(from, wordEnd, with: $0) }
-            guard ofLine || Self.wordKeys.contains(where: { ends(from, wordEnd, with: $0) }),
-                  let (value, keyQuoted, between) = valueAfter(wordEnd)
+        while let (from, to) = nextWord(index) {
+            index = to
+            var ofLine = Self.lineKeys.contains { ends(from, to, with: $0) }
+            guard ofLine || Self.wordKeys.contains(where: { ends(from, to, with: $0) }),
+                  let (value, keyQuoted, between) = valueAfter(to)
             else {
                 continue
             }
@@ -520,23 +578,17 @@ private struct Finder {
             }
             ofLine = ofLine && (query == queries.count || from < queries[query].from)
             let around = keyQuoted ? nil : quoteBefore(from)
-            // `Cookie: "a"; b` goes on to the end of the line; `"cookie":"a"` and `cookie="a"` do not.
             if let (quote, inner) = quoteAt(value), !ofLine || keyQuoted || between == Byte.equals {
-                index = closing(quote, inner, inLine: false).at
-                hideValue(inner, index)
-                continue
-            }
-            let end: Int
-            if !ofLine {
-                end = valueEnd(value, around: around)
+                // `Cookie: "a"; b` goes on to the end of the line; `"cookie":"a"` and `cookie="a"` do not.
+                hideValue(inner, closing(quote, inner, inLine: false).at)
+            } else if !ofLine {
+                hideValue(value, valueEnd(value, around: around, &seen))
             } else if let around {
                 // `'Cookie: a'`: to the quote that closes what the header is in.
-                end = closing(around, value, inLine: true).at
+                hideValue(value, closing(around, value, inLine: true).at)
             } else {
-                end = first(value, count) { $0 == Byte.carriageReturn || $0 == Byte.lineFeed } ?? count
+                hideValue(value, lineEnd(value, &seenLine))
             }
-            hideValue(value, end)
-            index = max(end, index)
         }
     }
 

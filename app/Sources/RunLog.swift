@@ -13,7 +13,7 @@ import zlib
 ///
 /// - `{"at":"2027-01-02T03:04:05.678Z","level":"info","from":"hub","text":"…"}`, without secrets (Redactor), in one write.
 /// - `<YYYYMMDD>-<number>.jsonl`, by the day in UTC. The next one is begun on the next day, and when one is full.
-/// - One that is done is compressed to `.jsonl.gz`, by way of `.jsonl.gz.tmp`, and the old ones are removed: at the
+/// - One that is done is compressed to `.jsonl.gz`, by way of a `.tmp`, and the old ones are removed: at the
 ///   launch and as the next one is begun, on a queue of its own (`sweep`).
 ///
 /// Nothing here fails the app: while no file can be written, the lines are dropped and counted, and it is tried again
@@ -277,8 +277,6 @@ final class RunLog: @unchecked Sendable {
     private enum Kind: String {
         case plain = "jsonl"
         case gz = "jsonl.gz"
-        /// Being compressed, or left so by a sweep that ended on the way.
-        case half = "jsonl.gz.tmp"
     }
 
     /// A file of the log, with the size of each form of it that is there.
@@ -286,15 +284,32 @@ final class RunLog: @unchecked Sendable {
         let key: Key
         var plain: Int?
         var gz: Int?
-        var half: Int?
 
         var size: Int {
-            (plain ?? 0) + (gz ?? 0) + (half ?? 0)
+            (plain ?? 0) + (gz ?? 0)
         }
     }
 
     private func path(_ key: Key, _ kind: Kind) -> String {
         directory.appendingPathComponent("\(key.name).\(kind.rawValue)").path
+    }
+
+    /// Where a file is compressed to, another each time: `<key>.jsonl.gz.0123456789abcdef.tmp`.
+    private func newHalf(_ key: Key) -> String {
+        path(key, .gz) + String(format: ".%016llx.tmp", UInt64.random(in: 0...UInt64.max))
+    }
+
+    /// What files were being compressed to when a sweep ended on the way.
+    private func halves() -> [String] {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+        return names
+            .filter { name in
+                let parts = name.split(separator: ".", omittingEmptySubsequences: false)
+                return parts.count == 5 && Key(parts[0]) != nil && parts[1] == "jsonl" && parts[2] == "gz"
+                    && parts[3].utf8.count == 16 && parts[3].allSatisfy { "0123456789abcdef".contains($0) }
+                    && parts[4] == "tmp"
+            }
+            .map { directory.appendingPathComponent($0).path }
     }
 
     /// The files of the log, the oldest first. What else is in the folder is left out.
@@ -313,7 +328,6 @@ final class RunLog: @unchecked Sendable {
             switch kind {
             case .plain: segment.plain = Int(info.st_size)
             case .gz: segment.gz = Int(info.st_size)
-            case .half: segment.half = Int(info.st_size)
             }
             all[key.name] = segment
         }
@@ -333,11 +347,10 @@ final class RunLog: @unchecked Sendable {
         let today = Self.days(Self.day(Self.milliseconds(now()))) ?? 0
         let expired = { (key: Key) in today - (Self.days(key.day) ?? today) > self.limits.keepDays }
         let (written, before) = lock.withLock { (current?.key, (try? list()) ?? []) }
+        // Of a sweep that ended on the way: none but this one is at it now.
+        halves().forEach { unlink($0) }
         for segment in before {
             let key = segment.key
-            if segment.half != nil {
-                unlink(path(key, .half))
-            }
             guard let size = segment.plain, key != written else {
                 continue
             }
@@ -363,7 +376,7 @@ final class RunLog: @unchecked Sendable {
 
     /// Writes `<key>.jsonl.gz`, whole or not at all, and removes `<key>.jsonl`.
     private func compress(_ key: Key) {
-        let half = path(key, .half)
+        let half = newHalf(key)
         guard let packed = pack(path(key, .plain), to: half) else {
             unlink(half)
             return
