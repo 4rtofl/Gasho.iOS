@@ -21,7 +21,8 @@ struct HostFailure: Error, Equatable {
 /// gasho://app.
 ///
 /// The device's token is in the settings, in the requests' headers and in some answers. The event log gets only what
-/// kind of thing happened and how it came out, never a value, a header or a URL.
+/// kind of thing happened and how it came out, never a value, a header or a URL; of the message the app stopped with,
+/// only its harmless words (StopReason).
 @MainActor
 final class Host: NSObject, WKScriptMessageHandlerWithReply {
     static let name = "gashoHost"
@@ -164,9 +165,12 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply {
             reply(nil, nil)
         case "clipboardRead":
             reply(Self.clipboard(UIPasteboard.general), nil)
-        case "running", "ready", "failed":
+        case "running", "ready":
             // `at`, which every event has, is the time since the app was launched (EventLog).
             EventLog.shared.write("host-\(type)", [:])
+            reply(nil, nil)
+        case "failed":
+            EventLog.shared.write("host-failed", StopReason.loggable(text("message")))
             reply(nil, nil)
         default:
             EventLog.shared.write("host-refused", ["reason": "type"])
