@@ -35,3 +35,4 @@ jobs:
       anthropic-api-key: ${{ secrets.CHUSAI_ANTHROPIC_API_KEY }}
       app-id: ${{ secrets.CHUSAI_APP_ID }}
       app-private-key: ${{ secrets.CHUSAI_APP_PRIVATE_KEY }}
+# 4rtofl/Gasho.iOS#42 の確かめ。マージしない

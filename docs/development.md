@@ -20,3 +20,5 @@ TestFlight の内部のテストだけで配っています（iOS 26 以上）�
 - `ci/`：CI の台本。ページを組む、Chromium とシミュレーターで確かめる、TestFlight に上げる
 
 貢献の決まりと、CI・組み込む Gasho.GPUI の進め方・TestFlight・iPhone で確かめることは [CONTRIBUTING.md](../CONTRIBUTING.md) にあります。
+
+<!-- 4rtofl/Gasho.iOS#42 の確かめ。マージしない -->
