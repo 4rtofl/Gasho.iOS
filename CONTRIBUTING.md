@@ -56,9 +56,9 @@ gh run view <run の ID> -R 4rtofl/Gasho.iOS --log-failed
 
 | job | どこで | すること |
 | --- | --- | --- |
-| `fmt` | Linux | `reuse lint`。`ci/test_check_events.py`（`ci/check-events.py` が、シミュレーターの Metal の不具合とほかの落ち方を見分けるか、wasm が動き始めないときとログに秘密が出たとき、`Documents` に記録のほかのものがあるときに落ちるかの試験）。`ci/gpui-on-main.sh`：固定した Gasho.GPUI のコミットが、Gasho.GPUI の main にあるか（下の「[組み込む Gasho.GPUI](#組み込む-gashogpui)」）。`ci/workflows.test.mjs`：workflow がいつ TestFlight に上げるかと、何を省くかの試験。`ci/light.test.mjs`：重い手順を省く PR の判定の試験 |
+| `fmt` | Linux | `reuse lint`。`ci/test_check_events.py`（`ci/check-events.py` が、シミュレーターの Metal の不具合とほかの落ち方を見分けるか、wasm が動き始めないときとログに秘密が出たとき、`Documents` に記録のほかのものがあるときに落ちるかの試験）。`ci/gpui-on-main.sh`：固定した Gasho.GPUI のコミットが、Gasho.GPUI の main にあるか（下の「[組み込む Gasho.GPUI](#組み込む-gashogpui)」）。`ci/workflows.test.mjs`：workflow がいつ TestFlight に上げるかと、何を省くかの試験。`ci/light.test.mjs`：重い手順を省く PR の判定の試験。`ci/redact-copy.sh`：伏せ字の例の写しが、Gasho.Daemon のものと同じか（下の「[実行ログ](#実行ログ)」） |
 | `web` | Linux | `node --test web/host.test.mjs`：`gashoHost` のページの側の試験（下の「[gashoHost](#gashohost)」）。固定したコミットの Gasho.GPUI を取り（`ci/fetch-gpui.sh`）、アプリを wasm32 に組み、ページとライセンスの文を合わせて `web/dist` にする（`ci/build-web.sh`）。`web/dist` を Artifact `web-dist` に残す。できたページを Chromium（402×874）で開き、登録の画面・セッションの一覧・止まったときの画面を確かめる（`ci/check-page.mjs`）。画像を Artifact `web-shots` に残す |
-| `ios` | macOS（Xcode 26、Intel） | `web-dist` を `app/web` に置き、XcodeGen（`app/project.yml`）で作ったプロジェクトをシミュレーター向けに組む。`ci/sim-test.sh` で、`app/Tests` の試験（`gashoHost` の Swift の側と、アプリに入っているページとライセンスの文）を流す。`ci/sim-smoke.sh` でアプリを起動し、ページが wasm を動かし始め、試験が Keychain に残した設定を読めたことを、`ci/check-events.py` で確かめる。最初の画面を描いたか・止まらなかったかも見るが、シミュレーターの Metal の不具合のときは warning にする（下の「[シミュレーターで描けないとき](#シミュレーターで描けないとき)」）。結果を job の要約に書く。画像（`simulator.png`）・アプリの記録（`events.jsonl`）・ログ・クラッシュの報告（`crash-reports/`）・Swift の試験の結果（`tests.log`・`tests.xcresult`）を Artifact `ios-simulator` に残す |
+| `ios` | macOS（Xcode 26、Intel） | `web-dist` を `app/web` に置き、XcodeGen（`app/project.yml`）で作ったプロジェクトをシミュレーター向けに組む。`ci/sim-test.sh` で、`app/Tests` の試験（`gashoHost` の Swift の側と、アプリに入っているページとライセンスの文）を流す。`ci/sim-smoke.sh` でアプリを起動し、ページが wasm を動かし始め、試験が Keychain に残した設定を読めたことを、`ci/check-events.py` で確かめる。最初の画面を描いたか・止まらなかったかも見るが、シミュレーターの Metal の不具合のときは warning にする（下の「[シミュレーターで描けないとき](#シミュレーターで描けないとき)」）。結果を job の要約に書く。画像（`simulator.png`）・アプリの記録（`events.jsonl`）・実行ログ（`run-log/`）・ログ・クラッシュの報告（`crash-reports/`）・Swift の試験の結果（`tests.log`・`tests.xcresult`）を Artifact `ios-simulator` に残す |
 | `testflight` | macOS（Xcode 26、Intel） | 手で流したとき（`workflow_dispatch`）だけ。PR と main への push では流れない。`web` と `ios` が通ってから流れる（`ios` は飛ばせる）。下の「[TestFlight](#testflight)」の secret がすべてあるときだけ、署名して TestFlight に上げる。無ければ、上げなかったことを job の要約に書いて通る |
 
 Swift の側（`app/Sources`）は、したことと結果を、アプリの `Documents/events.jsonl` に 1 行 1 つの JSON で書きます（`EventLog.swift`）。`at` は、アプリの起動からの ms です。起動の速さは、`host-running`（wasm が動き始めた）と `host-ready`（最初の画面を描いた）の `at` で比べます。端末のトークン・Cookie・設定の中身・会話の文は書きません。
@@ -113,12 +113,12 @@ main への PR で、変えたファイルがすべて次の一覧に入ると�
 
 ### gashoHost
 
-ページ（Gasho.GPUI のアプリ）は、通信・設定の保存・ファイル・通知・バッジを、`globalThis.gashoHost` に頼みます。形は [Gasho.GPUI の `docs/web-host.md`](https://github.com/4rtofl/Gasho.GPUI/blob/main/docs/web-host.md) が正で、変えるときは、Gasho.GPUI と合わせます（[4rtofl/Gasho.iOS#13](https://github.com/4rtofl/Gasho.iOS/issues/13)）。
+ページ（Gasho.GPUI のアプリ）は、通信・設定の保存・ファイル・通知・バッジ・実行ログの保存を、`globalThis.gashoHost` に頼みます。形は [Gasho.GPUI の `docs/web-host.md`](https://github.com/4rtofl/Gasho.GPUI/blob/main/docs/web-host.md) が正で、変えるときは、Gasho.GPUI と合わせます（[4rtofl/Gasho.iOS#13](https://github.com/4rtofl/Gasho.iOS/issues/13)）。
 
 - ページの側は `web/host.mjs`。ページ（`web/index.js`）は、アプリを始める前に `connectHost()` を待って `globalThis.gashoHost` に置く。Swift とやり取りする知らせの一覧は、このファイルの先頭にある
 - Swift の側は `app/Sources/Host`。`Host.swift` が、メッセージハンドラー `gashoHost` で知らせを受け、`HostHTTP`・`HostSockets`・`HostStore`・`HostFiles`・`HostNotifications` に渡す。受けるのは、`gasho://app` のメインフレームからだけ
 - バイナリは base64 の文字列で渡す（WebKit のメッセージは、型付きの配列を渡せない）
-- 設定の JSON・`cookie` のヘッダー・応答には、端末のトークンが入る。`EventLog` とログには、種類と結果だけを書き、値・ヘッダー・URL を書かない。CI は、試験のトークンに入れた `gasho-secret` を、`events.jsonl` とシミュレーターのログから探し、あれば落とす（`ci/check-events.py --secrets`）
+- 設定の JSON・`cookie` のヘッダー・応答には、端末のトークンが入る。`EventLog` とログには、種類と結果だけを書き、値・ヘッダー・URL を書かない。CI は、試験のトークンに入れた `gasho-secret` を、`events.jsonl` と実行ログとシミュレーターのログから探し、あれば落とす（`ci/check-events.py --secrets`）
 - 接続の時間の制限：`URLSession` は、接続できたことを知らせない。1 秒（制限が 2 秒より短ければその半分）たっても応答が始まらないときだけ、同じ相手に TCP でもう 1 本つなぎ、制限までにそれもつながらなければ、`http` を reject する（`HostHTTP.swift` の `ConnectWatch`）
 - WebSocket：アプリが裏に回っても 25 秒は開いたままにして、届いた文をページに渡す。25 秒たつか、iOS が期限を先に知らせると閉じ、前に戻ったときに `close`（1006）をページに渡す。iOS が裏のアプリに許す時間は約 30 秒で、そのあとはソケットを知らせずに止めるため。閉じる前に戻れば、同じ接続を使い続ける（`HostSockets.swift`）
 - 裏のページ：WebKit は、見えなくなったページのプロセスを止める。返事を待っている `callAsyncJavaScript` があるあいだは止めないので、WebSocket を開いておくあいだだけ、待つだけの Promise を 1 つ呼んでおく（`Host.swift` の `keepRunning`）
@@ -129,6 +129,22 @@ main への PR で、変えたファイルがすべて次の一覧に入ると�
 - リンク：`window.open` と、`gasho://app` の外へ移る操作は、ページを動かさず、`http`・`https`・`mailto` だけを iPhone の既定のアプリで開く（`PageView.swift`・`PageLinks.swift`）
 
 試験は 2 つに分けています。`web/host.test.mjs` は、WebKit の代わりを置いて、ページの側だけを Node で確かめます（手元でも `node --test web/host.test.mjs` で流せます）。`app/Tests` は、シミュレーターのアプリの中で動く XCTest で、Mac の側で立てた `ci/test-server.mjs` を相手に、通信・設定・ファイルと、WKWebView の中のページから Swift までを確かめます。WebKit がそのままで返す値（上の 2 つ）は、試験のたびに測り、job の要約に出します。通知の許可を聞く画面・通知を押す操作と、写真・ファイル・共有の画面は、実機で見ます（下の「[iPhone で確かめる](#iphone-で確かめる)」）。
+
+### 実行ログ
+
+アプリに起きたことを、起動をまたいで残します（[4rtofl/Gasho.iOS#46](https://github.com/4rtofl/Gasho.iOS/issues/46)）。`events.jsonl`（起動のたびに空から書き直す、CI が読む記録）とは別のものです。
+
+- 書くもの：アプリが `gashoHost.log({ level, from, text })` で渡す行（起動・gasho-hub から切れた理由・panic・依存の crate の警告）と、Swift の側の行（`from` が `shell`。起動と版、アプリが止まったこと、WebKit のプロセスが落ちたこと、ページや設定を読めなかったこと）。`debug` の行は書かない
+- 場所：アプリのコンテナーの `Library/Application Support/logs/`。「ファイル」アプリには出ず、バックアップにも入らない。`Documents` には書かない
+- 形：1 行 1 つの JSON（`at`・`level`・`from`・`text`）。時刻と日付は UTC。ファイルは `<YYYYMMDD>-<連番>.jsonl` で、日付が替わるか 10 MiB に達すると次に移り、前のものを `.jsonl.gz` に圧縮する。30 日を過ぎたものと、合計が 50 MiB を超えた分の古いものを消す。書けないあいだは行を捨てて数え、30 秒ごとに開き直す。形と決まりは、Gasho.Daemon の crate `gasho-log` と同じ（`app/Sources/RunLog.swift`）
+- 伏せ字：書く前に、設定の中のトークンと、URL のクエリ・`Authorization`・`Cookie`・トークンの形の語を `…` にする（`app/Sources/Redactor.swift`）。会話の文は伏せられないので、ログに渡さない
+- 伏せ字の例（`app/Tests/Resources/redact.json`）は、Gasho.Daemon の `log/testdata/redact.json` の写しで、写した元のコミットを `redact.rev` に書く。手で直さず、決まりを変えるときは Gasho.Daemon から始めて、次で写す
+
+  ```sh
+  ci/redact-copy.sh --update <Gasho.Daemon のコミット>
+  ```
+
+取り出すには、Mac の Xcode の「Devices and Simulators」で Gasho Canary のコンテナーをダウンロードします（TestFlight のビルドからは取り出せません）。アプリの中で見る画面は、[4rtofl/Gasho.Epic#2233](https://github.com/4rtofl/Gasho.Epic/issues/2233) で作ります。
 
 ### シミュレーターで描けないとき
 

@@ -5,7 +5,7 @@
 
 # Runs the tests of Swift's side of `gashoHost` (app/Tests) on an iPhone simulator, after `xcodebuild
 # build-for-testing`. They talk to ci/test-server.mjs on the Mac. Then looks that no token, cookie or setting of theirs
-# is in the app's event log or in the simulator's log of the app and of WebKit (ci/check-events.py --secrets).
+# is in the app's event log, in its run log or in the simulator's log of the app and of WebKit (ci/check-events.py --secrets).
 #
 #   sim-test.sh <derived data folder> <output folder>
 #
@@ -61,7 +61,8 @@ container="$(xcrun simctl get_app_container "$udid" "$bundle" data)"
 cp "$container/Documents/events.jsonl" "$out/tests-events.jsonl" || status=1
 cp "$container/Library/Caches/page-facts.json" "$out/page-facts.json" 2>/dev/null || true
 kill "$log_pid" 2>/dev/null
-python3 -I "$here/check-events.py" --secrets "$out/tests-events.jsonl" "$out/tests-simulator.log" || status=1
+python3 -I "$here/check-events.py" --secrets "$out/tests-events.jsonl" "$out/tests-simulator.log" \
+  "$container/Library/Application Support/logs" || status=1
 # After the tests picked and shared files: the Files app shows all that is in Documents.
 python3 -I "$here/check-events.py" --documents "$container/Documents" || status=1
 

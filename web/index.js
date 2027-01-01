@@ -44,6 +44,8 @@ try {
     // Only noted, for CI: on the simulator, what comes after may fail to draw (ci/check-events.py).
     globalThis.webkit.messageHandlers.gashoHost.postMessage({ type: "running" }).catch(() => {});
   } catch (error) {
+    // The app, which would tell it itself, may not have started.
+    globalThis.gashoHost.log({ level: "error", from: "page", text: `the app could not be started: ${text(error)}` });
     globalThis.gashoHost.failed(`アプリを読み込めません：${text(error)}`);
   }
 } catch (error) {

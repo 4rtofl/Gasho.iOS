@@ -65,6 +65,10 @@ jobs:
       - run: node --test ci/workflows.test.mjs
       # Which pull requests leave out the builds.
       - run: node --test ci/light.test.mjs
+      # The examples of what the run log hides, which the tests of app/Tests read, are Gasho.Daemon's.
+      - run: ci/redact-copy.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
 
   # The page the app bundles: Gasho.GPUI's app at the commit in gasho-gpui.commit, built with its own script, and the
   # page around it (ci/build-web.sh). Then the page in Chromium at the size of an iPhone, with stand-ins for the Swift

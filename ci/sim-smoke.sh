@@ -9,8 +9,8 @@
 #
 #   sim-smoke.sh <GashoCanary.app> <output folder>
 #
-# The output folder gets the screenshot (simulator.png), the shell's events (events.jsonl), its stdout and stderr, the
-# simulator's log of the app and of WebKit, the crash reports written meanwhile (crash-reports/), and the device it ran
+# The output folder gets the screenshot (simulator.png), the shell's events (events.jsonl), its run log (run-log/), its
+# stdout and stderr, the simulator's log of the app and of WebKit, the crash reports written meanwhile (crash-reports/), and the device it ran
 # on. They are kept as an Artifact.
 #
 # On GitHub's runners the simulator's Metal crashes on WebGL's draws, so the app draws nothing, or stops as it
@@ -60,6 +60,8 @@ xcrun simctl io "$udid" screenshot "$out/simulator.png" || status=1
 
 python3 -I "$here/check-events.py" --documents "$container/Documents" || status=1
 cp "$events" "$out/events.jsonl" 2>/dev/null || echo "(no events)" > "$out/events.jsonl"
+# With what the tests left there: the run log is kept over the launches.
+cp -R "$container/Library/Application Support/logs" "$out/run-log"
 kill "$log_pid" 2>/dev/null || true
 xcrun simctl terminate "$udid" "$bundle" 2>/dev/null || true
 
@@ -97,5 +99,5 @@ python3 -I "$here/check-events.py" "$out/events.jsonl" --log "$out/simulator.log
 python3 -I "$here/check-events.py" --crash-reports "$out/crash-reports" >> "$summary" || true
 # The token in the settings the tests left is in nothing logged.
 python3 -I "$here/check-events.py" --secrets "$out/events.jsonl" "$out/stdout.log" "$out/stderr.log" \
-  "$out/simulator.log" || status=1
+  "$out/simulator.log" "$out/run-log" || status=1
 exit $status

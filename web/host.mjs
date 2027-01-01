@@ -28,6 +28,8 @@
 //   { type: "clipboardWrite", text }
 //   { type: "clipboardRead" }                  [{ mime: "text/plain", text } or { mime: "image/…", body }]
 //   { type: "ready" }, { type: "failed" }      only noted; the page is told of them by onReady and onFailed
+//   { type: "log", level, from, text }         a line of the app's log, which the shell keeps (RunLog.swift). `level` is
+//                                              "error", "warn", "info" or "debug", `from` the part that says it
 //   { type: "running" }                        only noted: the app's wasm module started. index.js posts it itself
 //
 // The shell calls `globalThis.gashoHostEvent(event)`:
@@ -37,7 +39,8 @@
 //
 // In the background the page goes on for as long as its WebSockets are kept, some 25 s (HostSockets.swift).
 //
-// The settings and the headers hold the device's token: nothing here logs what it passes.
+// The settings and the headers hold the device's token: nothing here logs what it passes, but for the app's own lines
+// (`log`), from which the app and the shell have hidden it.
 
 const VERSION = 1;
 
@@ -157,6 +160,9 @@ export async function connectHost({
     ready() {
       tell({ type: "ready" });
       onReady();
+    },
+    log({ level, from, text }) {
+      tell({ type: "log", level, from, text });
     },
     failed(message) {
       tell({ type: "failed" });
