@@ -66,6 +66,17 @@ func logged(_ event: String) throws -> [[String: Any]] {
     }
 }
 
+/// The lines in the files of `log` that are not compressed, the oldest file first (RunLog).
+func runLogLines(_ log: RunLog) throws -> [[String: String]] {
+    try FileManager.default.contentsOfDirectory(atPath: log.directory.path)
+        .filter { $0.hasSuffix(".jsonl") }
+        .sorted()
+        .flatMap { name in
+            try String(contentsOf: log.directory.appendingPathComponent(name), encoding: .utf8).split(separator: "\n")
+        }
+        .map { try XCTUnwrap(JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: String]) }
+}
+
 /// Waits until `condition` holds, and fails when it does not in time.
 ///
 /// The time is for CI's Mac, on which the test server took 10 s for its first answer just after the simulator's start.
