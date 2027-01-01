@@ -261,8 +261,8 @@ test("the badge, ready and failed go out, and the page hears the last two", asyn
   assert.deepEqual(handler.posted.slice(1), [
     { type: "setBadge", count: 3 },
     { type: "ready" },
-    // Without the message: it may hold what is not to be logged.
-    { type: "failed" },
+    // The shell logs of it only what may be logged (app/Sources/Host/StopReason.swift).
+    { type: "failed", message: "原因" },
   ]);
   assert.deepEqual(heard, ["ready", "原因"]);
 });

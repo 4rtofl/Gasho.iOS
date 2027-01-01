@@ -3,8 +3,8 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """Tests of ci/check-events.py: its telling of the simulator's Metal bug from other crashes (simulator_metal_bug), and
-what its check fails on when the app does not start, draws nothing or lost its settings (check), and its look for tokens
-in the logs (secrets).
+what its check fails on when the app does not start, draws nothing or lost its settings (check), how long it waits for
+the crash reports (wait_reported), and its look for tokens in the logs (secrets).
 
   python3 -B -I ci/test_check_events.py
 """
@@ -24,8 +24,9 @@ check_events = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(check_events)
 
 
-def report(folder, name, frames, exception="EXC_BAD_ACCESS", pid=1):
-    """Writes a crash report (.ips: a JSON header line, then a JSON body) whose faulting thread has these frames."""
+def report(folder, name, frames, exception="EXC_BAD_ACCESS", pid=1, **more):
+    """Writes a crash report (.ips: a JSON header line, then a JSON body) whose faulting thread has these frames, with
+    what else of the body is in `more`."""
     images = sorted({image for image, _ in frames})
     body = {
         "pid": pid,
@@ -33,6 +34,7 @@ def report(folder, name, frames, exception="EXC_BAD_ACCESS", pid=1):
         "faultingThread": 0,
         "threads": [{"frames": [{"imageIndex": images.index(image), "symbol": symbol} for image, symbol in frames]}],
         "usedImages": [{"name": image} for image in images],
+        **more,
     }
     (folder / name).write_text(json.dumps({"app_name": name}) + "\n" + json.dumps(body))
 
@@ -73,6 +75,19 @@ UNKNOWN = [
     ("WebCore", "WebCore::GraphicsContextGL::drawArrays"),
     ("libANGLE-shared.dylib", "rx::ContextMtl::drawArraysImpl"),
 ]
+
+
+RUNTIME = "/Library/Developer/CoreSimulator/Volumes/iOS/Runtimes/iOS 26.5.simruntime/Contents/Resources/RuntimeRoot"
+
+
+def killed(folder, name="MobileCal", path=f"{RUNTIME}/Applications/MobileCal.app/MobileCal", event="scene-create",
+           code=0x8BADF00D, namespace="FRONTBOARD"):
+    """Writes the report of an app that iOS killed, as the simulator's Calendar in run 53142911481: it had not started
+    in the time iOS gives, on a Mac that is slow."""
+    reasons = [f"<RBSTerminateContext| domain:10 code:0x{code:X} explanation:{event} watchdog transgression: app<x>:1",
+               "ProcessVisibility: Background", f"WatchdogEvent: {event}"]
+    report(folder, f"{name}-1.ips", [("libsystem_kernel.dylib", "mach_msg2_trap")], exception="EXC_CRASH",
+           procName=name, procPath=path, termination={"namespace": namespace, "code": code, "reasons": reasons})
 
 
 class SimulatorMetalBug(unittest.TestCase):
@@ -205,6 +220,47 @@ class SimulatorMetalBugOnIntel(unittest.TestCase):
             self.assertEqual(self.known(), [], name)
             (self.folder / name).unlink()
 
+    def test_an_app_of_the_simulators_that_did_not_start_in_time_does_not_matter(self):
+        for event in ("scene-create", "process-launch"):
+            killed(self.folder, event=event)
+            self.assertEqual(self.known(), [], "alone it explains nothing")
+            report(self.folder, "com.apple.WebKit.GPU-1.ips", LAYOUT_NULL, pid=18262)
+            self.assertEqual(len(self.known()), 2, event)
+            (self.folder / "com.apple.WebKit.GPU-1.ips").unlink()
+
+    def test_an_app_of_the_simulators_that_did_not_start_in_time_hides_no_crash_without_a_report(self):
+        killed(self.folder)
+        report(self.folder, "com.apple.WebKit.GPU-1.ips", LAYOUT_NULL, pid=18262)
+        self.crashed(18262, 18300)
+        self.assertEqual(self.known(), [])
+
+    def test_an_app_of_the_simulators_killed_for_another_reason_is_not(self):
+        report(self.folder, "com.apple.WebKit.GPU-1.ips", LAYOUT_NULL, pid=18262)
+        for other in (
+            {"event": "scene-update"},  # It hung later, not as it started.
+            {"code": 0xDEAD10CC},
+            {"namespace": "SIGNAL"},
+        ):
+            killed(self.folder, **other)
+            self.assertEqual(self.known(), [], other)
+        report(self.folder, "MobileCal-1.ips", UNKNOWN, procPath=f"{RUNTIME}/Applications/MobileCal.app/MobileCal")
+        self.assertEqual(self.known(), [], "a crash of its own")
+
+    def test_ours_and_webkits_that_did_not_start_in_time_are_not(self):
+        report(self.folder, "com.apple.WebKit.GPU-1.ips", LAYOUT_NULL, pid=18262)
+        ours = "/Users/runner/Library/Developer/CoreSimulator/Devices/1/data/Containers/Bundle/Application/2"
+        for name, path in (
+            ("GashoCanary", f"{ours}/GashoCanary.app/GashoCanary"),
+            ("GashoCanary", f"{RUNTIME}/Applications/GashoCanary.app/GashoCanary"),
+            ("Other", f"{ours}/Other.app/Other"),
+            ("com.apple.WebKit.WebContent", f"{RUNTIME}/Applications/x"),
+            ("com.apple.WebKit.Networking", f"{RUNTIME}/Applications/x"),
+        ):
+            killed(self.folder, name=name, path=path)
+            self.assertEqual(self.known(), [], path)
+            (self.folder / f"{name}-1.ips").unlink()
+        self.assertTrue(self.known())
+
     def test_the_reports_are_there_once_each_crash_has_its_own(self):
         reported = lambda: check_events.reported(self.folder, self.log)
         report(self.folder, "com.apple.WebKit.GPU-1.ips", LAYOUT_NULL, pid=8169)
@@ -232,6 +288,27 @@ def events(folder, *left_out, more=()):
 
 
 FAILED = {"event": "host-failed", "at": 3000}
+# Runs 53118334058 and 53147305884: WebKit gave up its GPU process after 15 s.
+NO_PROGRAM = {
+    **FAILED,
+    "place": "wgpu-hal-31.0.1/src/gles/device.rs:833:54",
+    "reason": "called Result::unwrap on an Err value Unable to create program object",
+}
+
+
+class Clock:
+    """Time that passes only when slept, and does `then` once it is `at`."""
+
+    def __init__(self, at=0, then=lambda: None):
+        self.now, self.at, self.then = 0, at, then
+
+    def monotonic(self):
+        return self.now
+
+    def sleep(self, seconds):
+        before, self.now = self.now, self.now + seconds
+        if before < self.at <= self.now:
+            self.then()
 
 
 class Check(unittest.TestCase):
@@ -281,6 +358,61 @@ class Check(unittest.TestCase):
         report(self.crashes, "com.apple.WebKit.GPU-2.ips", LAYOUT_NULL, pid=18262)
         self.assertEqual(self.check(events(self.folder), log), 0)
         self.assertEqual(self.check(events(self.folder, "host-running"), log), 1)
+
+    def late(self, clock, timeout=900):
+        """Waits for the report of the GPU process that crashed, 18262, and checks."""
+        log = self.folder / "simulator.log"
+        log.write_text(
+            "GPUProcessProxy::gpuProcessExited: reason=Crash\n"
+            "WebProcessPool::gpuProcessDidExit: PID=18262, reason=Crash\n"
+        )
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            waited = check_events.wait_reported(self.crashes, log, timeout, clock)
+        return waited, self.check(events(self.folder), log)
+
+    def test_a_report_written_later_than_ten_minutes_passes(self):
+        clock = Clock(700, lambda: report(self.crashes, "com.apple.WebKit.GPU-1.ips", LAYOUT_NULL, pid=18262))
+        self.assertEqual(self.late(clock), (0, 0))
+        self.assertLess(clock.now, 720, "no longer than it takes")
+
+    def test_a_late_report_of_another_crash_fails(self):
+        clock = Clock(700, lambda: report(self.crashes, "com.apple.WebKit.GPU-1.ips", UNKNOWN, pid=18262))
+        self.assertEqual(self.late(clock), (0, 1))
+
+    def test_a_report_that_never_comes_fails(self):
+        clock = Clock(700, lambda: report(self.crashes, "com.apple.WebKit.GPU-1.ips", LAYOUT_NULL, pid=8169))
+        self.assertEqual(self.late(clock), (1, 1))
+        self.assertGreaterEqual(clock.now, 900)
+
+    def test_an_app_that_stopped_while_no_process_crashed_fails_whatever_it_says(self):
+        log = self.folder / "simulator.log"
+        log.write_text("WebProcessPool::gpuProcessDidExit: PID=0, reason=Unresponsive\n")
+        for crash in (None, lambda: killed(self.crashes), lambda: report(self.crashes, "Spotlight-1.ips", SLICE_ASSERT)):
+            if crash:
+                crash()
+            for stop in (FAILED, NO_PROGRAM, {**FAILED, "reason": "index out of bounds"}):
+                self.assertEqual(self.check(events(self.folder, "host-ready", more=[stop]), log), 1, stop)
+
+    def test_the_summary_says_why_the_app_stopped(self):
+        self.check(events(self.folder, "host-ready", more=[NO_PROGRAM]))
+        self.assertIn(NO_PROGRAM["place"], self.out.getvalue())
+        self.assertIn(NO_PROGRAM["reason"], self.out.getvalue())
+
+    def wait_ready(self, path, log, clock):
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            return check_events.wait(path, "host-ready", 180, optional=True, crash_since=self.folder, log=log, clock=clock)
+
+    def test_the_first_screen_is_not_waited_for_once_the_gpu_process_crashed(self):
+        log = self.folder / "simulator.log"
+        log.write_text("")
+        path = events(self.folder, "host-ready")
+        clock = Clock(5, lambda: log.write_text("WebProcessPool::gpuProcessDidExit: PID=18262, reason=Crash\n"))
+        self.assertEqual(self.wait_ready(path, log, clock), 1)
+        self.assertLess(clock.now, 10)
+        # A slow Mac is waited for.
+        log.write_text("")
+        clock = Clock(100, lambda: events(self.folder))
+        self.assertEqual(self.wait_ready(path, log, clock), 0)
 
     def test_a_wasm_module_that_did_not_start_fails_even_with_the_metal_bug(self):
         report(self.crashes, "SimMetalHost-1.ips", DELETE_NULL)
