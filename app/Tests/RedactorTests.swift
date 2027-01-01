@@ -70,6 +70,43 @@ final class RedactorTests: XCTestCase {
         XCTAssertEqual(hidden("[http://[fe80::1]/a]"), "[http://[fe80::1]/a]")
     }
 
+    /// What one of them hides is not passed over by the next: it may be the name of another key, whose value follows.
+    func testASecretIsHiddenWhateverKeysAndSchemesAreBeforeIt() {
+        let mark = "MARKprivate"
+        let keys = ["Bearer ", "bearer  ", "Basic ", "token: ", "token=", "Cookie: ", "Authorization: ", "api_key => "]
+        let quoted = ["Bearer \"", "password=\"", "secret='", "{\"secret\":\"", "{\\\"token\\\":\\\"", "\"passwd\" :\n\""]
+        let redactor = Redactor()
+        var wrong: [String] = []
+        for first in keys + ["", "bad ", "(", "x; "] {
+            for second in keys + ["", "bad ", "("] {
+                for third in keys + quoted {
+                    for after in ["", " and more", "\"", "'", ", x", "\"}", "\nnext"] {
+                        let text = first + second + third + mark + after
+                        let once = redactor.redact(text)
+                        if once.contains(mark) || redactor.redact(once) != once {
+                            wrong.append("\(text): \(once)")
+                        }
+                    }
+                }
+            }
+        }
+        XCTAssertEqual(wrong.count, 0, wrong.prefix(20).joined(separator: "\n"))
+    }
+
+    func testASecretThatWasToldIsHiddenWithItsPercentCodesInAnyCaseAndNoOtherLetter() {
+        for (text, out) in [
+            ("x%C3%A9%40b%2Fc-toldx", "x…x"),
+            ("x%c3%A9%40b%2fc-toldx", "x…x"),
+            ("x%c3%a9%40b%2fc-toldx", "x…x"),
+            ("%c3%a9%40B%2fc-told", "%c3%a9%40B%2fc-told"),
+            ("%c3%a9%40b%2fc-Told", "%c3%a9%40b%2fc-Told"),
+            // What is before it is no part of a code of its own.
+            ("%ab12-told", "%…"),
+        ] {
+            XCTAssertEqual(hidden(text, secrets: ["é@b/c-told", "ab12-told"]), out)
+        }
+    }
+
     /// Wherever a secret is in the user, the query or the fragment of a URL, and whatever is around the URL.
     func testASecretOfAURLIsHiddenWhereverItIs() {
         let mark = "MARKprivate"
@@ -131,7 +168,8 @@ final class RedactorTests: XCTestCase {
         for number in 0..<1000 {
             redactor.add("told-secret-\(number)")
         }
-        for part in ["Bearer.", "Bearer \"", "'cookie: a", "password=\"", "token:", "http://", "http://a?", "https://a@",
+        for part in ["Bearer.", "Bearer \"", "'cookie: a", "password=\"", "token:", "token: ",
+                     "token=\\'", "cookie: ", "Bearer token: ", "http://", "http://a?", "https://a@",
                      "\\\"token\\\":", "told-secret-", "eyJa.", "ya29."] {
             let text = String(repeating: part, count: 100_000 / part.utf8.count)
             let started = Date()

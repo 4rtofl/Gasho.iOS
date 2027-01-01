@@ -159,11 +159,11 @@ final class RunLogTests: XCTestCase {
 
     func testWhatASweepThatEndedOnTheWayLeftIsPutRight() throws {
         try put("20270101-000.jsonl", "of the day before\n")
-        try put("20270101-000.jsonl.gz.tmp", "half")
+        try put("20270101-000.jsonl.gz.0123456789abcdef.tmp", "half")
         // Compressed, but the file it was made from was not removed yet.
         try put("20270101-001.jsonl", "whole\n")
         try put("20270101-001.jsonl.gz", "half")
-        try put("20270101-002.jsonl.gz.tmp", "half")
+        try put("20270101-002.jsonl.gz.0123456789abcdef.tmp", "half")
         try put("notes.jsonl", "not the log's")
         open().settle()
         XCTAssertEqual(try names(), ["20270101-000.jsonl.gz", "20270101-001.jsonl.gz", "20270102-000.jsonl", "notes.jsonl"])
