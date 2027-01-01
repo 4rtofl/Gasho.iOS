@@ -7,6 +7,13 @@
 # tested and started there (ios).
 # When run by hand, it also signs the app and uploads it to TestFlight, if the Apple secrets are there (testflight;
 # 4rtofl/Gasho.iOS#2). What goes into main is not uploaded (4rtofl/Gasho.iOS#30).
+#
+# A pull request to main that changes only files the app is not made of (documents and such: the list is in
+# ci/light.mjs) leaves out the builds and the simulator (4rtofl/Gasho.Epic#2221). The step `light` of `web` judges it:
+# - with main's ci/light.mjs, so that a pull request that rewrites it is not judged by its own
+# - when it fails or cannot tell, and for a push and a run by hand, its output is empty, and everything runs
+# - steps are left out, never the jobs: a skipped job counts as passed, and has no name worked out of its expression
+# A step added to `web` or `ios` needs `light != 'true'` in its `if`, unless it is a light check (ci/workflows.test.mjs).
 name: CI
 
 on:
@@ -56,6 +63,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
       # What the workflows say of when TestFlight is uploaded to.
       - run: node --test ci/workflows.test.mjs
+      # Which pull requests leave out the builds.
+      - run: node --test ci/light.test.mjs
 
   # The page the app bundles: Gasho.GPUI's app at the commit in gasho-gpui.commit, built with its own script, and the
   # page around it (ci/build-web.sh). Then the page in Chromium at the size of an iPhone, with stand-ins for the Swift
@@ -64,32 +73,50 @@ jobs:
     name: web
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    outputs:
+      light: ${{ steps.light.outputs.light }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2 # `light` compares the merge commit with its first parent.
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      # Only to main: a pull request stacked on another one is judged against that one, and would keep its checks when it
+      # goes to main instead. Fails, and so leaves out nothing, when main has no ci/light.mjs.
+      - id: light
+        if: github.event_name == 'pull_request' && github.base_ref == 'main'
+        continue-on-error: true
+        run: |
+          git show HEAD^1:ci/light.mjs > "$RUNNER_TEMP/light.mjs"
+          node "$RUNNER_TEMP/light.mjs"
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
       # The page's side of `globalThis.gashoHost`, with a stand-in for WebKit's message handler.
       - run: node --test web/host.test.mjs
       - run: ci/fetch-gpui.sh
+        if: steps.light.outputs.light != 'true'
       # What Gasho.GPUI's script built, kept for the same commit and the same scripts of ours.
       - uses: actions/cache/restore@v4
+        if: steps.light.outputs.light != 'true'
         id: built
         with:
           path: target/gasho-gpui-web
           key: gasho-gpui-web-${{ hashFiles('gasho-gpui.commit', 'ci/build-web.sh', 'ci/licenses.mjs') }}
       - uses: Swatinem/rust-cache@v2
-        if: steps.built.outputs.cache-hit != 'true'
+        if: steps.light.outputs.light != 'true' && steps.built.outputs.cache-hit != 'true'
         with:
           workspaces: target/gasho-gpui
       - run: ci/build-web.sh
+        if: steps.light.outputs.light != 'true'
       # Before the checks, so that one that fails does not lose it.
       - uses: actions/cache/save@v4
-        if: steps.built.outputs.cache-hit != 'true'
+        if: steps.light.outputs.light != 'true' && steps.built.outputs.cache-hit != 'true'
         with:
           path: target/gasho-gpui-web
           key: ${{ steps.built.outputs.cache-primary-key }}
       - name: Sizes
+        if: steps.light.outputs.light != 'true'
         run: |
           {
             echo "## アプリに入れるページ"
@@ -101,12 +128,14 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
+        if: steps.light.outputs.light != 'true'
         with:
           name: web-dist
           path: web/dist
           if-no-files-found: error
       # With a font for the Japanese of the page's own screen, for when the app stopped: the app draws with its own.
       - name: Install Chromium
+        if: steps.light.outputs.light != 'true'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends fonts-noto-cjk
@@ -115,11 +144,12 @@ jobs:
         env:
           PLAYWRIGHT_VERSION: 1.66.1
       - run: node ci/check-page.mjs
+        if: steps.light.outputs.light != 'true'
         timeout-minutes: 10
         env:
           PLAYWRIGHT_CORE: ${{ runner.temp }}/playwright/node_modules/playwright-core
       - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.light.outputs.light != 'true' }}
         with:
           name: web-shots
           path: web/shots
@@ -136,7 +166,8 @@ jobs:
     # Intel, as `testflight`: the arm64 Macs (macos-26) are waited for long, and at times are not given out at all, which
     # fails the job after 15 minutes. Xcode 27 comes only on the arm64 ones: back to those once uploads need it (the iOS
     # 27 SDK, April 2027).
-    runs-on: macos-26-intel
+    # With nothing to build, no Mac is waited for.
+    runs-on: ${{ needs.web.outputs.light == 'true' && 'ubuntu-latest' || 'macos-26-intel' }}
     # More than the limits of its steps below: a job that is cut off itself leaves neither its log nor its Artifact (run
     # 51864769266, where the tests' step did not end).
     timeout-minutes: 50
@@ -144,12 +175,17 @@ jobs:
       XCODEGEN_VERSION: 2.49.1
       XCODEGEN_SHA256: 85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b
     steps:
+      - if: needs.web.outputs.light == 'true'
+        run: echo "アプリのビルドと試験を省いた（わけは web の job の要約。4rtofl/Gasho.Epic#2221）"
       - uses: actions/checkout@v4
+        if: needs.web.outputs.light != 'true'
       - uses: actions/download-artifact@v4
+        if: needs.web.outputs.light != 'true'
         with:
           name: web-dist
           path: app/web
       - name: Install XcodeGen
+        if: needs.web.outputs.light != 'true'
         run: |
           curl -fsSL --retry 3 -o xcodegen.zip \
             "https://github.com/yonaskolb/XcodeGen/releases/download/$XCODEGEN_VERSION/xcodegen.zip"
@@ -157,27 +193,32 @@ jobs:
           unzip -q xcodegen.zip -d "$RUNNER_TEMP/xcodegen"
           echo "$RUNNER_TEMP/xcodegen/xcodegen/bin" >> "$GITHUB_PATH"
       - run: xcodebuild -version
+        if: needs.web.outputs.light != 'true'
       - run: xcodegen generate --spec app/project.yml
+        if: needs.web.outputs.light != 'true'
       # ENABLE_TESTABILITY: the tests reach into the app (`@testable import`), which a Release build does not let them.
       - name: Build for the simulator
+        if: needs.web.outputs.light != 'true'
         id: build
         run: |
           xcodebuild -project app/GashoCanary.xcodeproj -scheme GashoCanary -configuration Release \
             -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath app/build \
             CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- ENABLE_TESTABILITY=YES build-for-testing
       - uses: actions/setup-node@v4
+        if: needs.web.outputs.light != 'true'
         with:
           node-version: 24
       # 10 to 18 minutes on Intel in the runs that passed it.
       - name: Test Swift's side and what the app bundles
+        if: needs.web.outputs.light != 'true'
         timeout-minutes: 25
         run: ci/sim-test.sh app/build simulator
       - name: Start on the simulator and check
-        if: always() && steps.build.outcome == 'success'
+        if: always() && steps.build.outcome == 'success' && needs.web.outputs.light != 'true'
         timeout-minutes: 18
         run: ci/sim-smoke.sh app/build/Build/Products/Release-iphonesimulator/GashoCanary.app simulator
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && needs.web.outputs.light != 'true'
         with:
           name: ios-simulator
           path: simulator
