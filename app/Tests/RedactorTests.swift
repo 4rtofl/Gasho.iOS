@@ -34,7 +34,7 @@ final class RedactorTests: XCTestCase {
     func testEverySharedExampleGivesWhatItSays() throws {
         let file = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "redact", withExtension: "json"))
         let examples = try JSONDecoder().decode([Example].self, from: Data(contentsOf: file))
-        XCTAssertGreaterThan(examples.count, 40)
+        XCTAssertEqual(examples.count, 72)
         for example in examples {
             XCTAssertEqual(hidden(example.text, secrets: example.secrets), example.out, example.name)
         }
@@ -68,6 +68,39 @@ final class RedactorTests: XCTestCase {
     func testAnAddressOfIPv6KeepsItsHost() {
         XCTAssertEqual(hidden("http://me:pw@[::1]:7742/ws?token=x (again)"), "http://…@[::1]:7742/ws?… (again)")
         XCTAssertEqual(hidden("[http://[fe80::1]/a]"), "[http://[fe80::1]/a]")
+    }
+
+    /// A line often goes on right after a URL: "not handed over to http://host:7740: why".
+    func testAPortKeepsItsHostWhateverMarkIsAfterIt() {
+        for url in ["http://host:7740", "ws://127.0.0.1:1", "https://[::1]:7740"] {
+            for mark in ["", ":", ",", ".", ";", ")", "]", "}", "'", ").", "}',", ")]:"] {
+                for after in ["", " refused", "/a", "ws://b:2", ",ws://b:2/c"] {
+                    let text = "to \(url)\(mark)\(after)"
+                    XCTAssertEqual(hidden(text), text)
+                }
+            }
+        }
+        // None of these is a port.
+        for (text, out) in [
+            ("http://u:12:x", "http://…"),
+            ("http://u:12)x: refused", "http://… refused"),
+            ("http://u:: refused", "http://… refused"),
+            ("http://u:/a", "http://…/a"),
+        ] {
+            XCTAssertEqual(hidden(text), out)
+        }
+    }
+
+    /// What cannot be told from a URL without a password.
+    func testOfAPasswordWithASlashThisIsLeft() {
+        for (text, out) in [
+            ("https://u:p@q/ss@host/x", "https://…@q/ss@host/x"),
+            ("https://u:12/ss@host/x", "https://u:12/ss@host/x"),
+            ("https://u:12)/ss@host/x", "https://u:12)/ss@host/x"),
+            ("https://u:pa/ss?x@host/y", "https://…/ss?…"),
+        ] {
+            XCTAssertEqual(hidden(text), out)
+        }
     }
 
     /// What one of them hides is not passed over by the next: it may be the name of another key, whose value follows.
@@ -112,7 +145,7 @@ final class RedactorTests: XCTestCase {
         let mark = "MARKprivate"
         let around = ["", " ", "(", "](", "'", "@", ":1/", "?q", "あ", ",ws://u:p@b/", "https://a?b="]
         var urls: [String] = []
-        for before in ["u:", "u:x/", "u:(", "u:[x]", "u:'", "u:%40", "u:あ"] {
+        for before in ["u:", "u:x/", "u:(", "u:[x]", "u:'", "u:%40", "u:あ", "u:12:", "u:12)."] {
             // What is between a "/" and a "?" is not told from a path.
             for after in ["", ":", "x/y", "@", ")", "?x", "あ"] where !(before.contains("/") && after.contains("?")) {
                 urls.append("http://\(before)\(mark)\(after)@host")
