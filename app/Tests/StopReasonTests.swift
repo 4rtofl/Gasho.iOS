@@ -66,6 +66,18 @@ final class StopReasonTests: XCTestCase {
         XCTAssertFalse(inside.contains("dinner"), inside)
         XCTAssertFalse(inside.contains("あ"), inside)
         XCTAssertTrue(inside.contains("is not a char boundary"), inside)
+
+        // Cut at whichever comes first, also when what is quoted has the other.
+        for quoted in ["dinner at eight", "dinner of `eight` at home"] {
+            let slicing = text("panicked at src/a.rs:1:1:\nbegin <= end (4 <= 2) when slicing `\(quoted)`")
+            for word in ["dinner", "eight", "home"] {
+                XCTAssertFalse(slicing.contains(word), slicing)
+            }
+            XCTAssertTrue(slicing.contains("begin … end"), slicing)
+        }
+        let of = text("panicked at src/a.rs:1:1:\nbyte index 9 is out of bounds of `dinner when slicing `eight``")
+        XCTAssertFalse(of.contains("dinner"), of)
+        XCTAssertTrue(of.contains("is out of bounds"), of)
     }
 
     func testAMessageWithoutEndIsCut() {

@@ -15,7 +15,8 @@ import XCTest
 /// simulator cannot draw (CONTRIBUTING.md, 「シミュレーターで描けないとき」); nothing of the app is made for the tests.
 @MainActor
 final class AppLogTests: XCTestCase {
-    private static let token = "gasho-secret-of-the-app"
+    /// Within one day in UTC: on the next, the file before is compressed, and `runLogLines` reads it no more.
+    private static let now = Date(timeIntervalSince1970: 1_798_848_000)
     /// WebGL it is, also where WebKit has WebGPU.
     private static let webGL = "Object.defineProperty(Navigator.prototype, 'gpu', { value: undefined });"
     /// Each draw with a shader crashes the simulator's WebKit: none is made.
@@ -29,6 +30,8 @@ final class AppLogTests: XCTestCase {
     private static let noPrograms = "WebGL2RenderingContext.prototype.createProgram = () => null;"
 
     private let store = HostStore(service: "org.Artofl.gasho.canary.tests.app")
+    /// The device's, another for each test: the test server refuses a device it has opened a WebSocket for.
+    private var token = ""
     private var root = URL(fileURLWithPath: "/")
     private var log = RunLog.shared
     private var host: Host?
@@ -37,9 +40,10 @@ final class AppLogTests: XCTestCase {
 
     override func setUp() async throws {
         store.remove()
+        token = "gasho-secret-\(UUID().uuidString)"
         root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        log = RunLog(directory: root.appendingPathComponent("logs"))
+        log = RunLog(directory: root.appendingPathComponent("logs"), now: { Self.now })
     }
 
     override func tearDown() async throws {
@@ -107,7 +111,7 @@ final class AppLogTests: XCTestCase {
     /// The stand-in for gasho-hub (ci/test-server.mjs) closes the app's first WebSocket, and refuses the next ones.
     func testTheAppsStartAndWhyItIsNotConnectedAreInTheRunLog() async throws {
         let server = Server.url("").absoluteString
-        try store.write(#"{"server":"\#(server)","deviceId":"phone","token":"\#(Self.token)","name":"iPhone"}"#)
+        try store.write(#"{"server":"\#(server)","deviceId":"phone","token":"\#(token)","name":"iPhone"}"#)
         try await open(Self.webGL + Self.noDraws)
 
         let refused = "disconnected: not opened: HTTP 503"
@@ -119,7 +123,7 @@ final class AppLogTests: XCTestCase {
         let hub = try lines(from: "hub")
         XCTAssertEqual(hub.map { $0["text"] }, ["connected", "disconnected: closed (4000)", refused])
         XCTAssertEqual(hub.map { $0["level"] }, ["info", "warn", "warn"])
-        XCTAssertFalse(try runLogLines(log).description.contains(Self.token))
+        XCTAssertFalse(try runLogLines(log).description.contains(token))
     }
 
     // 完了の条件 2
