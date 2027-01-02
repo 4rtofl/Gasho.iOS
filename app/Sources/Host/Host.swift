@@ -22,7 +22,8 @@ struct HostFailure: Error, Equatable {
 ///
 /// The device's token is in the settings, in the requests' headers and in some answers. The event log gets only what
 /// kind of thing happened and how it came out, never a value, a header or a URL; of the message the app stopped with,
-/// only its harmless words (StopReason).
+/// only its harmless words (StopReason). The run log gets those too, and what the app says of itself (`log`), with the
+/// tokens it knows of hidden (RunLog).
 @MainActor
 final class Host: NSObject, WKScriptMessageHandlerWithReply {
     static let name = "gashoHost"
@@ -34,16 +35,18 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply {
 
     let sockets: HostSockets
     let files: HostFiles
+    let log: RunLog
     private let http: HostHTTP
     private let store: HostStore
     private let notifications: HostNotifications
     /// The calls that keep the page running in the background and have not ended (`keepRunning`).
     private(set) var holds = 0
 
-    init(store: HostStore, notifications: HostNotifications, sockets: HostSockets) {
+    init(store: HostStore, notifications: HostNotifications, sockets: HostSockets, log: RunLog = .shared) {
         self.store = store
         self.notifications = notifications
         self.sockets = sockets
+        self.log = log
         let http = HostHTTP()
         self.http = http
         files = HostFiles(http: http)
@@ -165,12 +168,23 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply {
             reply(nil, nil)
         case "clipboardRead":
             reply(Self.clipboard(UIPasteboard.general), nil)
+        case "log":
+            guard let level = RunLog.Level(rawValue: text("level")), let line = body["text"] as? String else {
+                EventLog.shared.write("host-refused", ["reason": "shape"])
+                reply(nil, "ログの行の形が違います")
+                return
+            }
+            log.write(level, from: text("from"), line)
+            reply(nil, nil)
         case "running", "ready":
             // `at`, which every event has, is the time since the app was launched (EventLog).
             EventLog.shared.write("host-\(type)", [:])
             reply(nil, nil)
         case "failed":
-            EventLog.shared.write("host-failed", StopReason.loggable(text("message")))
+            let why = StopReason.loggable(text("message"))
+            EventLog.shared.write("host-failed", why)
+            // The whole of it is in the line the app told before (`log`), if it did.
+            log.write(.error, from: "shell", "the app stopped at \(why["place"] ?? "…"): \(why["reason"] ?? "")")
             reply(nil, nil)
         default:
             EventLog.shared.write("host-refused", ["reason": "type"])
@@ -186,11 +200,16 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply {
         notifications.stopListening()
         do {
             let config = try store.read()
+            if let config {
+                log.redactor.addSecrets(ofSettings: config)
+            }
             EventLog.shared.write("host-start", ["config": config == nil ? "none" : "saved"])
             reply(["deviceName": UIDevice.current.name, "config": config.map { $0 as Any } ?? NSNull()], nil)
         } catch {
             EventLog.shared.write("host-start", ["config": "failed"])
-            reply(nil, (error as? HostFailure)?.message ?? "設定を読めません")
+            let why = (error as? HostFailure)?.message ?? "設定を読めません"
+            log.write(.error, from: "shell", why)
+            reply(nil, why)
         }
     }
 
@@ -199,13 +218,16 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply {
             reply(nil, "保存する設定がありません")
             return
         }
+        log.redactor.addSecrets(ofSettings: json)
         do {
             try store.write(json)
             EventLog.shared.write("host-save", ["saved": true])
             reply(nil, nil)
         } catch {
             EventLog.shared.write("host-save", ["saved": false])
-            reply(nil, (error as? HostFailure)?.message ?? "設定を保存できません")
+            let why = (error as? HostFailure)?.message ?? "設定を保存できません"
+            log.write(.error, from: "shell", why)
+            reply(nil, why)
         }
     }
 

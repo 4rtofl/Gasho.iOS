@@ -132,6 +132,7 @@ test("a light pull request still has its licenses checked and the light tests ru
     "python3 -B -I ci/test_check_events.py",
     "node --test ci/workflows.test.mjs",
     "node --test ci/light.test.mjs",
+    "ci/redact-copy.sh",
   ]) {
     assert.ok(runs.includes(run), run);
   }

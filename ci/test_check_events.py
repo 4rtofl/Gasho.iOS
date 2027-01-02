@@ -10,6 +10,7 @@ the crash reports (wait_reported), and its look for tokens in the logs (secrets)
 """
 
 import contextlib
+import gzip
 import importlib.util
 import io
 import json
@@ -443,6 +444,21 @@ class Check(unittest.TestCase):
 
     def test_a_log_that_is_not_there_fails(self):
         self.assertEqual(self.secrets(self.folder / "none.log"), 1)
+
+    def test_a_token_in_a_folder_of_logs_fails_also_in_a_compressed_one(self):
+        folder = self.folder / "logs"
+        folder.mkdir()
+        self.assertEqual(self.secrets(folder), 1, "a folder without a log")
+        (folder / "20270102-000.jsonl").write_text("{}\n")
+        (folder / "20270101-000.jsonl.gz").write_bytes(gzip.compress(b"{}\n"))
+        self.assertEqual(self.secrets(folder), 0)
+        (folder / "20270101-001.jsonl.gz").write_bytes(gzip.compress(b"{}\ntoken=gasho-secret-1\n"))
+        self.assertEqual(self.secrets(folder), 1)
+
+    def test_a_compressed_log_that_cannot_be_read_fails(self):
+        path = self.folder / "20270101-000.jsonl.gz"
+        path.write_bytes(gzip.compress(b"line\n" * 100)[:-9])
+        self.assertEqual(self.secrets(path), 1)
 
     def documents(self, *names):
         folder = self.folder / f"Documents-{len(names)}"

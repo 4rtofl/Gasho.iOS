@@ -32,10 +32,15 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         // Before this returns: a pressed notification may be what launches the app.
         UNUserNotificationCenter.current().delegate = HostNotifications.shared
         HostStore.removePrototypes()
+        let info = { (key: String) in Bundle.main.object(forInfoDictionaryKey: key) as? String ?? "" }
         EventLog.shared.write("launched", [
             "processStartMs": Launch.processStartMs,
-            "bundleVersion": Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "",
+            "bundleVersion": info("CFBundleVersion"),
         ])
+        RunLog.shared.write(.info, from: "shell", """
+            Gasho Canary \(info("CFBundleShortVersionString")) (\(info("CFBundleVersion"))) started, \
+            iOS \(UIDevice.current.systemVersion)
+            """)
         return true
     }
 }

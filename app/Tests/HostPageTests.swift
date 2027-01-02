@@ -67,6 +67,7 @@ final class HostPageTests: XCTestCase {
     private var host: Host?
     private var root = URL(fileURLWithPath: "/")
     private var outside: [URL] = []
+    private var log = RunLog.shared
 
     override func setUp() async throws {
         store.remove()
@@ -74,6 +75,7 @@ final class HostPageTests: XCTestCase {
         outside = []
         root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        log = RunLog(directory: root.appendingPathComponent("logs"))
         try FileManager.default.copyItem(at: SchemeHandler.bundled.appendingPathComponent("host.mjs"),
                                          to: root.appendingPathComponent("host.mjs"))
         try Data(Self.html.utf8).write(to: root.appendingPathComponent("index.html"))
@@ -87,13 +89,14 @@ final class HostPageTests: XCTestCase {
         host = nil
         window = nil
         store.remove()
+        log = RunLog.shared
         try? FileManager.default.removeItem(at: root)
     }
 
     /// A page of its own, as when the app starts.
     private func openPage(sockets: HostSockets? = nil) async throws {
         page?.webView.removeFromSuperview()
-        let host = Host(store: store, notifications: notifications, sockets: sockets ?? HostSockets())
+        let host = Host(store: store, notifications: notifications, sockets: sockets ?? HostSockets(), log: log)
         self.host = host
         let page = Page(root: root, host: host)
         page.openOutside = { [weak self] in self?.outside.append($0) }
@@ -228,6 +231,65 @@ final class HostPageTests: XCTestCase {
         try await eventually("a new page") {
             (try? await self.js("return connected === true && globalThis.before === undefined")) as? Bool == true
         }
+    }
+
+    // 4rtofl/Gasho.iOS#46: what the app tells of itself, in the run log
+
+    /// As the app's panic hook does, the last thing it runs: the line, then `failed` (Gasho.GPUI's docs/web-host.md).
+    func testThePanicOfTheAppIsInTheRunLogWithItsReason() async throws {
+        let why = "panicked at src/app.rs:12:5: no such tile: 7"
+        try await js("""
+            gashoHost.log({ level: "error", from: "panic", text: why });
+            gashoHost.failed(why);
+            return true;
+            """, ["why": why])
+        try await eventually("the app stopped") { try runLogLines(self.log).count == 2 }
+        let lines = try runLogLines(log)
+        XCTAssertEqual(lines[0]["level"], "error")
+        XCTAssertEqual(lines[0]["from"], "panic")
+        XCTAssertEqual(lines[0]["text"], why)
+        XCTAssertEqual(lines[1]["level"], "error")
+        XCTAssertEqual(lines[1]["from"], "shell")
+        // What an app that tells no lines leaves.
+        XCTAssertEqual(lines[1]["text"], "the app stopped at src/app.rs:12:5: no such tile 7")
+    }
+
+    func testTheTokenInTheSettingsIsNotInTheRunLog() async throws {
+        try await js("""
+            await gashoHost.saveConfig(JSON.stringify({ hub: { token: "plain words of a token" } }));
+            gashoHost.log({ level: "warn", from: "hub", text: "sent plain words of a token" });
+            return true;
+            """)
+        try await eventually("the line") { try runLogLines(self.log).count == 1 }
+        XCTAssertEqual(try runLogLines(log)[0]["text"], "sent …")
+
+        // Read from the Keychain as the page starts, by another start of the app.
+        log = RunLog(directory: root.appendingPathComponent("logs"))
+        try await openPage()
+        try await js("gashoHost.log({ level: 'warn', from: 'hub', text: 'again plain words of a token' }); return true;")
+        try await eventually("the next line") { try runLogLines(self.log).count == 2 }
+        XCTAssertEqual(try runLogLines(log)[1]["text"], "again …")
+    }
+
+    func testALineOfAnotherFormIsRefused() async throws {
+        let answers = try await js("""
+            const post = (line) => webkit.messageHandlers.gashoHost.postMessage({ type: "log", ...line })
+              .then(() => "answered", () => "refused");
+            return [
+              await post({ level: "fatal", from: "x", text: "x" }),
+              await post({ level: "error", from: "x" }),
+              await post({ level: "info", from: "x", text: "x" }),
+            ];
+            """) as? [String]
+        XCTAssertEqual(answers, ["refused", "refused", "answered"])
+        XCTAssertEqual(try runLogLines(log).count, 1)
+    }
+
+    func testThatThePagesProcessEndedIsInTheRunLog() async throws {
+        let page = try XCTUnwrap(page)
+        page.webViewWebContentProcessDidTerminate(page.webView)
+        XCTAssertEqual(try runLogLines(log).map { $0["level"] }, ["error"])
+        try await connected()
     }
 
     // 9

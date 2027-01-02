@@ -267,6 +267,24 @@ test("the badge, ready and failed go out, and the page hears the last two", asyn
   assert.deepEqual(heard, ["ready", "原因"]);
 });
 
+// 4rtofl/Gasho.iOS#46, condition 6
+test("a line of the app's log goes out before it stops, and the shell's refusal stays here", async () => {
+  const handler = shell({ log: () => Promise.reject(new Error("受け付けません")) });
+  const host = await connect(handler);
+  const line = { level: "error", from: "panic", text: "panicked at src/app.rs:1:2: why" };
+  assert.equal(host.log(line), undefined);
+  host.failed("原因");
+  await tick();
+  assert.deepEqual(handler.posted.slice(1), [{ type: "log", ...line }, { type: "failed", message: "原因" }]);
+});
+
+test("a line of the log is not another message, whatever it holds", async () => {
+  const handler = shell();
+  const host = await connect(handler);
+  host.log({ type: "saveConfig", json: "{}", level: "info", from: "x", text: "y" });
+  assert.deepEqual(handler.posted.slice(1), [{ type: "log", level: "info", from: "x", text: "y" }]);
+});
+
 test("the clipboard goes through the shell", async () => {
   const handler = shell({
     clipboardRead: [

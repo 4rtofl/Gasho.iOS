@@ -30,6 +30,9 @@ targets:
       - path: web
         type: folder
         buildPhase: resources
+    dependencies:
+      # To compress the run log's files (Sources/RunLog.swift).
+      - sdk: libz.tbd
     info:
       path: Info.plist
       properties:
@@ -80,6 +83,7 @@ targets:
       - path: Tests
     dependencies:
       - target: GashoCanary
+      - sdk: libz.tbd
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: org.Artofl.gasho.canary.tests

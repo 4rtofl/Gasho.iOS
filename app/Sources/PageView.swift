@@ -26,6 +26,7 @@ final class Page: NSObject, WKNavigationDelegate, WKUIDelegate {
     static let start = URL(string: "gasho://app/index.html")!
 
     let webView: WKWebView
+    private let log: RunLog
     /// Opens a link outside the app. Tests take the URL instead.
     var openOutside: @MainActor (URL) -> Void = { UIApplication.shared.open($0) }
 
@@ -39,6 +40,7 @@ final class Page: NSObject, WKNavigationDelegate, WKUIDelegate {
         #endif
         configuration.userContentController.addScriptMessageHandler(host, contentWorld: .page, name: Host.name)
 
+        log = host.log
         webView = WKWebView(frame: .zero, configuration: configuration)
         super.init()
 
@@ -110,6 +112,7 @@ final class Page: NSObject, WKNavigationDelegate, WKUIDelegate {
     /// Not the error's text, which has the URL.
     private func failed(_ error: Error) {
         let error = error as NSError
+        log.write(.error, from: "shell", "the page could not be loaded: \(error.domain) \(error.code)")
         EventLog.shared.write("navigation-failed", ["domain": error.domain, "code": error.code])
     }
 
@@ -124,6 +127,7 @@ final class Page: NSObject, WKNavigationDelegate, WKUIDelegate {
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         // WebKit's page process ended (for one, jetsam took it for its memory): note it and start again.
         EventLog.shared.write("web-process-terminated", [:])
+        log.write(.error, from: "shell", "WebKit's process of the page ended: the page is loaded again")
         webView.load(URLRequest(url: Self.start))
     }
 }

@@ -31,18 +31,21 @@ conditions and prints a Markdown summary of what it saw. It exits 1 when a check
 With --wait-reported, it waits until each of WebKit's GPU processes that crashed, by the log, has its crash report in the
 folder, and exits 1 when that takes longer than --timeout.
 
-With --secrets, it looks for SECRET in the logs instead, and fails when one has it or is not there.
+With --secrets, it looks for SECRET in the logs instead, and fails when one has it or is not there. A log may be a
+folder, for all the files in it (the run log's, app/Sources/RunLog.swift); one that ends with .gz is unpacked.
 
 With --documents, it checks that the app's Documents has the event log and nothing else: the Files app shows what is
 there.
 """
 
 import argparse
+import gzip
 import json
 import pathlib
 import re
 import sys
 import time
+import zlib
 
 # In every token, cookie and setting of the Swift tests (app/Tests), and in the settings they leave for the app.
 SECRET = "gasho-secret"
@@ -344,12 +347,25 @@ def crash_reports(folder):
 
 def secrets(logs):
     status = 0
+    files = []
     for log in logs:
-        if not log.exists():
+        inside = sorted(path for path in log.rglob("*") if path.is_file()) if log.is_dir() else [log]
+        if not inside or not log.exists():
             print(f"::error::{log.name}: not there, so not looked through for secrets", file=sys.stderr)
             status = 1
             continue
-        found = [number for number, line in enumerate(log.read_text(errors="replace").splitlines(), 1) if SECRET in line]
+        files += inside
+    for log in files:
+        data = log.read_bytes()
+        if log.name.endswith(".gz"):
+            try:
+                data = gzip.decompress(data)
+            except (OSError, EOFError, zlib.error) as error:
+                print(f"::error::{log.name}: cannot be unpacked to look for secrets: {error}", file=sys.stderr)
+                status = 1
+                continue
+        text = data.decode(errors="replace")
+        found = [number for number, line in enumerate(text.splitlines(), 1) if SECRET in line]
         if found:
             # Not the lines themselves.
             print(f"::error::{log.name}: a token, cookie or setting is logged (lines {found[:10]})", file=sys.stderr)
