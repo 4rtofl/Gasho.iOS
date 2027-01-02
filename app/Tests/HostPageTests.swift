@@ -390,12 +390,14 @@ final class HostPageTests: XCTestCase {
 
     /// The message itself goes to the page's own screen; the event log gets what may be logged of it (StopReason).
     func testWhyTheAppStoppedIsLogged() async throws {
+        // The event log is one for all the tests.
+        let before = try logged("host-failed").count
         try await js("""
             gashoHost.failed(`アプリが止まりました: panicked at src/main.rs:5:7:
             called \\`Result::unwrap()\\` on an \\`Err\\` value: "Unable to create program object" ${cookie}`);
             return true;
             """, ["cookie": Server.cookie])
-        try await eventually("host-failed") { try !logged("host-failed").isEmpty }
+        try await eventually("host-failed") { try logged("host-failed").count > before }
         XCTAssertEqual(try logged("host-failed").last as? [String: String], [
             "place": "src/main.rs:5:7",
             "reason": "called Result::unwrap on an Err value Unable to create program object",

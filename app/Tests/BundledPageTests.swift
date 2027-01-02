@@ -47,6 +47,12 @@ final class BundledPageTests: XCTestCase {
         let copied = try text("licenses/gasho-gpui.txt")
         XCTAssertTrue(copied.contains("Lucide Icons and Contributors"))
         XCTAssertTrue(copied.contains("Permission to use, copy, modify, and/or distribute this software"))
+        // In each of the folders the app is built from (Gasho.GPUI's scripts/web.ts, LINKED).
+        for file in ["assets/fonts/DejaVuSans.ttf", "crates/core/src/emoji.tsv", "vendor/oxml-layout/src/lib.rs"] {
+            XCTAssertTrue(copied.contains("\n\(file)\n"), file)
+        }
+        // 4rtofl's own are not what others made, whichever year they are of.
+        XCTAssertFalse(copied.contains("\ncrates/core/src/runlog.rs\n"))
         let crates = try text("licenses/rust-crates.txt")
         XCTAssertTrue(crates.contains("gpui 0."))
         XCTAssertTrue(crates.contains("Apache License"))

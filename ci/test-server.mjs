@@ -17,6 +17,8 @@
 //   /stall            sends its headers and the start of the body, then nothing more
 //   /bytes/<n>        n bytes, without a Content-Length
 //   /sockets          how many WebSockets are open now, as JSON: { open }
+//   /api/health       as gasho-hub, for Gasho.GPUI's app itself (app/Tests/AppLogTests.swift)
+//   /api/me           the same: whichever device asks is known
 //
 // WebSocket:
 //   /ws/echo          first the headers of the handshake as JSON ([[name, value]]), then each text back
@@ -25,12 +27,15 @@
 //   /ws/deny/<status> refuses the handshake with that status
 //   /ws/drop          opens, then cuts the connection without a close
 //   /ws/never         never answers the handshake
+//   /ws/client        as gasho-hub: opens once for each device (its cookie), then closes (4000); refuses it later (503)
 
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 
 const port = Number(process.argv[2] ?? 18730);
 const sockets = new Set();
+/** The cookies of the devices /ws/client has opened for. */
+const devices = new Set();
 
 const pairs = (request) => {
   const headers = [];
@@ -98,6 +103,15 @@ function serve(request, response) {
     }
     case "sockets":
       return json(response, { open: sockets.size });
+    case "api":
+      if (value === "health") {
+        return json(response, { ok: true, version: "test", protocol: 1 });
+      }
+      if (value === "me") {
+        return json(response, { id: "phone", name: "iPhone" });
+      }
+      response.writeHead(404);
+      return response.end("not found");
     default:
       response.writeHead(404);
       return response.end("not found");
@@ -199,8 +213,11 @@ function readFrames(socket, take) {
 }
 
 function upgrade(request, socket) {
-  const [, , name, value] = new URL(request.url, "http://server").pathname.split("/");
+  let [, , name, value] = new URL(request.url, "http://server").pathname.split("/");
   socket.on("error", () => {});
+  if (name === "client" && devices.has(request.headers.cookie)) {
+    [name, value] = ["deny", "503"];
+  }
   if (name === "never") {
     return;
   }
@@ -238,6 +255,10 @@ function upgrade(request, socket) {
       break;
     case "close":
       socket.write(closing(Number(value), "test"));
+      break;
+    case "client":
+      devices.add(request.headers.cookie);
+      setTimeout(() => socket.write(closing(4000, "")), 200);
       break;
     case "drop":
       setTimeout(() => socket.destroy(), 200);
