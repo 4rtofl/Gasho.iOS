@@ -42,19 +42,20 @@ function source() {
   const licenses = new Set();
   for (const entry of bill.split(/^(?=FileName: )/m).slice(1)) {
     const file = /^FileName: \.\/(.*)$/m.exec(entry)[1];
-    if (!/^(src|assets|plugins)\//.test(file) || file.startsWith("assets/licenses/")) continue;
+    // The folders its script builds from (scripts/web.ts, LINKED), without the tests in them.
+    if (!/^(src|crates|vendor|assets|locales)\//.test(file) || /^(assets\/licenses|crates\/test-support|crates\/[^/]+\/tests)\//.test(file)) continue;
     // Only what a file says with REUSE's own tag: reuse also takes any line with a ©.
     const holders = [...entry.matchAll(/^(?:FileCopyrightText: <text>)?SPDX-FileCopyrightText: (.*?)(?:<\/text>)?$/gm)].map(([, holder]) => holder);
     const ids = [...entry.matchAll(/^LicenseInfoInFile: (.*)$/gm)].map(([, id]) => id);
     ids.forEach((id) => licenses.add(id));
-    if (holders.every((holder) => holder === "2026 4rtofl")) continue;
+    if (holders.every((holder) => /^\d{4} 4rtofl$/.test(holder))) continue;
     const key = `Copyright ${holders.join("\nCopyright ")}\n(${ids.join(", ")})`;
     made.set(key, [...(made.get(key) ?? []), file]);
   }
   if (made.size === 0) throw new Error("reuse named no file that others made: its output changed?");
   const commit = run("git", ["rev-parse", "HEAD"], gpui).trim();
   return [
-    `Gasho.GPUI, Copyright 2026 4rtofl (MPL-2.0)\nhttps://github.com/4rtofl/Gasho.GPUI/tree/${commit}\n`,
+    `Gasho.GPUI, Copyright 2026-2027 4rtofl (MPL-2.0)\nhttps://github.com/4rtofl/Gasho.GPUI/tree/${commit}\n`,
     "What others made, by the file it is in:\n",
     ...[...made].map(([who, files]) => `${files.join("\n")}\n${who}\n`),
     bySameText([...licenses].sort().map((id) => [id, readFileSync(path.join(gpui, "LICENSES", `${id}.txt`), "utf8")])),
@@ -65,7 +66,7 @@ function source() {
 async function crates() {
   // The folder Gasho.GPUI's script builds in.
   const { workspace } = await import(pathToFileURL(path.join(gpui, "scripts", "web.ts")).href);
-  const { packages, resolve } = JSON.parse(
+  const { packages, resolve, workspace_members: own } = JSON.parse(
     run("cargo", ["metadata", "--locked", "--format-version", "1", "--features", "canary", "--filter-platform", "wasm32-unknown-unknown"], workspace()),
   );
   const byId = new Map(packages.map((one) => [one.id, one]));
@@ -80,7 +81,8 @@ async function crates() {
     }
   };
   visit(resolve.root);
-  linked.delete(resolve.root);
+  // Gasho.GPUI's own crates: gasho-gpui.txt's.
+  own.forEach((id) => linked.delete(id));
 
   const texts = [];
   const none = [];

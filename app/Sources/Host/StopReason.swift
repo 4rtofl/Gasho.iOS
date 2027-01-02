@@ -45,10 +45,12 @@ enum StopReason {
         return kept.joined(separator: " ")
     }
 
-    /// The text up to what it quotes: a string Rust could not cut is after ` of `, in backticks; others are in double
-    /// quotes. Only an error that is itself a text (`value: "Unable to …"`) is kept, up to its own end or first quote.
+    /// The text up to what it quotes: a string Rust could not cut is after ` of ` or ` when slicing `, in backticks, as
+    /// Gasho.Daemon's gasho-log has it (`without_quoted`); others are in double quotes. Only an error that is itself a
+    /// text (`value: "Unable to …"`) is kept, up to its own end or first quote.
     private static func beforeQuotes(_ text: String) -> String {
-        let uncut = text.range(of: " of `").map { text[..<$0.lowerBound] } ?? text[...]
+        let quoted = [" of `", " when slicing `"].compactMap { text.range(of: $0)?.lowerBound }.min()
+        let uncut = text[..<(quoted ?? text.endIndex)]
         let parts = uncut.split(separator: "\"", omittingEmptySubsequences: false)
         guard parts.count > 1, parts[0].hasSuffix(": ") else {
             return String(parts.first ?? "")
