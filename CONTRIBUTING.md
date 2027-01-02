@@ -135,7 +135,7 @@ main への PR で、変えたファイルがすべて次の一覧に入ると�
 アプリに起きたことを、起動をまたいで残します（[4rtofl/Gasho.iOS#46](https://github.com/4rtofl/Gasho.iOS/issues/46)）。`events.jsonl`（起動のたびに空から書き直す、CI が読む記録）とは別のものです。
 
 - 書くもの：アプリが `gashoHost.log({ level, from, text })` で渡す行（起動・gasho-hub から切れた理由・panic・依存の crate の警告）と、Swift の側の行（`from` が `shell`。起動と版、アプリが止まったこと、WebKit のプロセスが落ちたこと、ページや設定を読めなかったこと）。`debug` の行は書かない
-- アプリが起動したときに gasho-hub に届かないあいだは、アプリが行を渡さないので、理由は残らない。残るのは、1 度つながったあとに切れた理由と、そのあとつなぎ直せない理由
+- アプリが起動したときに gasho-hub に届かないあいだは、アプリが行を渡さないので、理由は残らない。残るのは、1 度つながったあとに切れた理由と、そのあとつなぎ直せない理由。起動したときから届かない理由は、`gasho-gpui.commit` を 4rtofl/Gasho.GPUI#1258 の入ったコミットに進めたときから残る
 - 場所：アプリのコンテナーの `Library/Application Support/logs/`。「ファイル」アプリには出ず、バックアップにも入らない。`Documents` には書かない
 - 形：1 行 1 つの JSON（`at`・`level`・`from`・`text`）。時刻と日付は UTC。ファイルは `<YYYYMMDD>-<連番>.jsonl` で、日付が替わるか 10 MiB に達すると次に移り、前のものを `.jsonl.gz` に圧縮する。30 日を過ぎたものと、合計が 50 MiB を超えた分の古いものを消す。書けないあいだは行を捨てて数え、30 秒ごとに開き直す。形と決まりは、Gasho.Daemon の crate `gasho-log` と同じ（`app/Sources/RunLog.swift`）
 - 伏せ字：書く前に、設定の中のトークンと、URL のクエリ・`Authorization`・`Cookie`・トークンの形の語を `…` にする（`app/Sources/Redactor.swift`）。会話の文は伏せられないので、ログに渡さない
